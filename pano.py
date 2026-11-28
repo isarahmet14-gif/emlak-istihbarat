@@ -7,8 +7,8 @@ import numpy as np
 import streamlit as st
 
 # --- AYARLAR ---
-ABONE_SIFRESI = "emlak2026"
-ADMIN_SIFRESI = "admin2026"
+ABONE_SIFRESI = st.secrets.get("ABONE_SIFRESI", "emlak2026")
+ADMIN_SIFRESI = st.secrets.get("ADMIN_SIFRESI", "admin2026")
 UCRETSIZ_ETKILESIM_LIMITI = 2
 AKTIF_TASARIM = "Tasarım 3 (Editoryal Finans)"
 
