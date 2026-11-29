@@ -272,21 +272,45 @@ def csv_isle(ham_df, dosya_adi):
 
     return sonuc
 
+import io
+
+def akilli_csv_oku(dosya_yolu):
+    for enc in ["utf-8", "utf-8-sig", "cp1254", "latin1"]:
+        try:
+            with open(dosya_yolu, "r", encoding=enc, errors="replace") as f:
+                ham_satirlar = f.read().splitlines()
+            if not ham_satirlar:
+                continue
+
+            # Türkçe Excel'in satır başına-sonuna eklediği tırnak ve ";" bozulmasını onar
+            duzeltilmis = []
+            for satir in ham_satirlar:
+                s = satir.strip()
+                if s.endswith(";"):
+                    s = s[:-1].strip()
+                if s.startswith('"') and s.endswith('"') and '""' in s:
+                    s = s[1:-1].replace('""', '"')
+                duzeltilmis.append(s)
+
+            metin = "\n".join(duzeltilmis)
+            # Önce doğrudan virgül ayracıyla dene (Hepsiemlak standart formatı)
+            df = pd.read_csv(io.StringIO(metin), dtype=str, sep=",", on_bad_lines="skip")
+            if df.shape[1] <= 1:
+                df = pd.read_csv(io.StringIO(metin), dtype=str, sep=";", on_bad_lines="skip")
+            if df is not None and not df.empty and df.shape[1] > 1:
+                return df
+        except Exception:
+            continue
+    return None
+
 def yerel_verileri_yukle():
     dosyalar = glob.glob("*.csv")
-    # Dosyaları yüklenme/değiştirilme tarihine göre eskiden yeniye sırala (en yeni en sonda kalır)
-    dosyalar.sort(key=os.path.getmtime)
+    # _test veya _yeni içeren dosyalar ve en son tarihli dosyalar en sona gelsin (keep="last" kazansın)
+    dosyalar.sort(key=lambda x: (1 if ("test" in x.lower() or "yeni" in x.lower()) else 0, os.path.getmtime(x), x))
 
     tum_listeler = []
     for dosya in dosyalar:
-        ham = None
-        for enc in ["utf-8", "utf-8-sig", "cp1254", "latin1"]:
-            try:
-                ham = pd.read_csv(dosya, dtype=str, sep=None, engine="python", encoding=enc)
-                if ham is not None and not ham.empty:
-                    break
-            except Exception:
-                continue
+        ham = akilli_csv_oku(dosya)
         if ham is not None and not ham.empty:
             try:
                 tum_listeler.append(csv_isle(ham, dosya))
@@ -314,8 +338,16 @@ def yerel_verileri_yukle():
                 axis=1
             )
         if not linksiz.empty:
-            linksiz = linksiz.drop_duplicates(subset=["il", "ilce", "mahalle", "oda", "m2", "fiyat"], keep="last")
-            linksiz["Fiyat Durumu"] = "Güncel"
+            # Excel kaydında URL sütunu kaymış olsa bile aynı ilçe+mahalle+oda+m² eşleşmesini yakala
+            ilk_fiyatlar_ls = linksiz.groupby(["il", "ilce", "mahalle", "oda", "m2"])["fiyat"].first()
+            linksiz["eski_fiyat"] = linksiz.set_index(["il", "ilce", "mahalle", "oda", "m2"]).index.map(ilk_fiyatlar_ls)
+            linksiz = linksiz.drop_duplicates(subset=["il", "ilce", "mahalle", "oda", "m2"], keep="last")
+            linksiz["Fiyat Durumu"] = linksiz.apply(
+                lambda r: f"🔻 Düştü (Eski: {r['eski_fiyat']:,.0f} TL)"
+                if pd.notna(r["eski_fiyat"]) and r["fiyat"] < r["eski_fiyat"]
+                else "Güncel",
+                axis=1
+            )
 
         df = pd.concat([linkli, linksiz], ignore_index=True)
 
