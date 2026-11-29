@@ -159,26 +159,27 @@ st.markdown("""
 def fiyat_ayikla(val):
     if pd.isna(val):
         return np.nan
-    s = str(val)
-    eslesme = re.search(r"(\d{1,3}(?:[.,]\d{3})+|\d+)\s*(?:TL|₺)", s, re.IGNORECASE)
+    s = str(val).strip()
+    # "2.750.000", "2,750,000", "18.500 TL" gibi formatları doğrudan yakala
+    eslesme = re.search(r"(\d{1,3}(?:[.,]\d{3})+|\d{4,10})", s)
     if eslesme:
         temiz = eslesme.group(1).replace(".", "").replace(",", "")
-        return float(temiz)
-    sadece_sayi = re.fullmatch(r"\s*(\d{1,3}(?:[.,]\d{3})+|\d+)\s*", s)
-    if sadece_sayi:
-        return float(sadece_sayi.group(1).replace(".", "").replace(",", ""))
+        try:
+            return float(temiz)
+        except Exception:
+            return np.nan
     return np.nan
 
 def m2_ayikla(val):
     if pd.isna(val):
         return np.nan
-    s = str(val)
-    eslesme = re.search(r"\b(\d{2,4})\s*(?:m²|m2)\b", s, re.IGNORECASE)
+    s = str(val).strip()
+    eslesme = re.search(r"\b(\d{2,4})\s*(?:m²|m2)?\b", s, re.IGNORECASE)
     if eslesme:
-        return float(eslesme.group(1))
-    sadece_sayi = re.fullmatch(r"\s*(\d{2,4})\s*", s)
-    if sadece_sayi:
-        return float(sadece_sayi.group(1))
+        try:
+            return float(eslesme.group(1))
+        except Exception:
+            return np.nan
     return np.nan
 
 def konum_ayristir(metin):
@@ -190,6 +191,17 @@ def konum_ayristir(metin):
     mahalle = parcalar[2].title() if len(parcalar) >= 3 else "Diğer"
     return (il, ilce, mahalle)
 
+def linkten_konum_cikar(link):
+    # Örn: https://www.hepsiemlak.com/karaman-merkez-morcali-satilik/...
+    m = re.search(r"hepsiemlak\.com/([a-z0-9-]+?)-(?:satilik|kiralik)", str(link).lower())
+    if m:
+        parcalar = m.group(1).split("-")
+        if len(parcalar) >= 3:
+            return (parcalar[0].title(), parcalar[1].title(), " ".join(parcalar[2:]).title())
+        elif len(parcalar) == 2:
+            return (parcalar[0].title(), parcalar[1].title(), "Diğer")
+    return None
+
 def akilli_csv_oku(dosya_yolu):
     for enc in ["utf-8", "utf-8-sig", "cp1254", "latin1"]:
         try:
@@ -198,7 +210,6 @@ def akilli_csv_oku(dosya_yolu):
             if not ham_satirlar:
                 continue
 
-            # Türkçe Excel'in satır başına-sonuna eklediği tırnak ve ";" bozulmasını onar
             duzeltilmis = []
             for satir in ham_satirlar:
                 s = satir.strip()
@@ -223,44 +234,33 @@ def csv_isle(ham_df, dosya_adi):
     dosya_kucuk = dosya_adi.lower()
     varsayilan_tur = "Kiralık" if "kiralik" in dosya_kucuk else "Satılık"
 
-    fiyat_col, m2_col, oda_col, yas_col, konum_col, link_col = None, None, None, None, None, None
+    # 1. Doğrudan Hepsiemlak scraper sütun isimlerini kontrol et
+    fiyat_col = next((c for c in df.columns if "price" in c.lower()), None)
+    link_col = next((c for c in df.columns if "media-link" in c.lower() or "href" in c.lower()), None)
+    konum_col = next((c for c in df.columns if "location" in c.lower()), None)
 
-    # Önce kısa ve temiz sütunları tercih et
+    m2_col, oda_col, yas_col = None, None, None
+    for col in df.columns:
+        ornek = " ".join(df[col].dropna().astype(str).head(15).tolist()).lower()
+        if not m2_col and ("m²" in ornek or "m2" in ornek) and df[col].dropna().astype(str).str.len().mean() < 20:
+            m2_col = col
+        elif not oda_col and re.search(r"\b[1-6]\s*\+\s*[0-2]\b", ornek) and df[col].dropna().astype(str).str.len().mean() < 20:
+            oda_col = col
+        elif not yas_col and ("yaşında" in ornek or "sıfır" in ornek) and df[col].dropna().astype(str).str.len().mean() < 25:
+            yas_col = col
+
+    # 2. İsimle bulunamadıysa içerikten yedek eşleştirme yap
     for col in df.columns:
         seri = df[col].dropna().astype(str)
         if seri.empty:
             continue
-        ort_uzunluk = seri.str.len().mean()
         ornek = " ".join(seri.head(15).tolist()).lower()
-        col_l = col.lower()
-
-        if not link_col and ("hepsiemlak.com" in ornek or "http" in ornek or "href" in col_l or "link" in col_l):
+        if not link_col and ("hepsiemlak.com" in ornek or "http" in ornek):
             link_col = col
-        elif ort_uzunluk < 45:
-            if not fiyat_col and ("tl" in ornek or "₺" in ornek or "price" in col_l or "fiyat" in col_l):
-                fiyat_col = col
-            elif not m2_col and ("m²" in ornek or "m2" in ornek or "brüt" in ornek):
-                m2_col = col
-            elif not oda_col and re.search(r"\b[1-6]\s*\+\s*[0-2]\b", ornek):
-                oda_col = col
-            elif not yas_col and ("yaşında" in ornek or "sıfır" in ornek or "bina" in ornek):
-                yas_col = col
-            elif not konum_col and ("mah" in ornek or "karaman" in ornek or "konya" in ornek or "ankara" in ornek or "ilçe" in col_l or "konum" in col_l or "location" in col_l):
-                konum_col = col
-
-    # Eğer kısa sütunlarda fiyat veya m2 bulunamadıysa genel sütunlardan ayıkla
-    if not fiyat_col:
-        for col in df.columns:
-            ornek = " ".join(df[col].dropna().astype(str).head(10).tolist()).lower()
-            if "tl" in ornek or "₺" in ornek or "price" in col.lower():
-                fiyat_col = col
-                break
-    if not m2_col:
-        for col in df.columns:
-            ornek = " ".join(df[col].dropna().astype(str).head(10).tolist()).lower()
-            if "m²" in ornek or "m2" in ornek:
-                m2_col = col
-                break
+        elif not fiyat_col and ("tl" in ornek or "₺" in ornek) and seri.str.len().mean() < 30:
+            fiyat_col = col
+        elif not konum_col and ("karaman" in ornek or "konya" in ornek or "ankara" in ornek) and seri.str.len().mean() < 50:
+            konum_col = col
 
     sonuc = pd.DataFrame()
     sonuc["fiyat"] = df[fiyat_col].apply(fiyat_ayikla) if fiyat_col else np.nan
@@ -269,20 +269,27 @@ def csv_isle(ham_df, dosya_adi):
     sonuc["bina_yasi"] = df[yas_col].fillna("-").astype(str).str.strip() if yas_col else "-"
     sonuc["ilan_linki"] = df[link_col].fillna("").astype(str).str.strip() if link_col else ""
 
-    if konum_col:
-        konumlar = df[konum_col].apply(konum_ayristir)
-        sonuc["il"] = [k[0] for k in konumlar]
-        sonuc["ilce"] = [k[1] for k in konumlar]
-        sonuc["mahalle"] = [k[2] for k in konumlar]
-    else:
-        sehir_tahmin = "Karaman"
-        if "konya" in dosya_kucuk:
-            sehir_tahmin = "Konya"
-        elif "ankara" in dosya_kucuk:
-            sehir_tahmin = "Ankara"
-        sonuc["il"] = sehir_tahmin
-        sonuc["ilce"] = "Merkez"
-        sonuc["mahalle"] = "Diğer"
+    # Konumu önce konum sütunundan, eksikse ilan linkinden veya dosya adından çıkar
+    iller, ilceler, mahalleler = [], [], []
+    sehir_yedek = "Karaman" if "karaman" in dosya_kucuk else ("Konya" if "konya" in dosya_kucuk else ("Ankara" if "ankara" in dosya_kucuk else "Bilinmiyor"))
+
+    for idx in df.index:
+        k_val = df.at[idx, konum_col] if konum_col else np.nan
+        l_val = sonuc.at[idx, "ilan_linki"]
+        il, ilce, mah = konum_ayristir(k_val)
+        if il == "Bilinmiyor" and l_val:
+            link_konum = linkten_konum_cikar(l_val)
+            if link_konum:
+                il, ilce, mah = link_konum
+        if il == "Bilinmiyor":
+            il = sehir_yedek
+        iller.append(il)
+        ilceler.append(ilce)
+        mahalleler.append(mah)
+
+    sonuc["il"] = iller
+    sonuc["ilce"] = ilceler
+    sonuc["mahalle"] = mahalleler
 
     sonuc["tur"] = varsayilan_tur
     sonuc.loc[(sonuc["fiyat"] > 0) & (sonuc["fiyat"] < 150000), "tur"] = "Kiralık"
@@ -300,7 +307,6 @@ def csv_isle(ham_df, dosya_adi):
 
 def yerel_verileri_yukle():
     dosyalar = glob.glob("*.csv")
-    # Test/yeni dosyalar ve en güncel dosyalar en sona gelsin (keep="last" kazansın)
     dosyalar.sort(key=lambda x: (1 if ("test" in x.lower() or "yeni" in x.lower()) else 0, os.path.getmtime(x), x))
 
     tum_listeler = []
