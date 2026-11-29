@@ -1,511 +1,581 @@
 import os
 import re
 import glob
-from datetime import datetime, timezone, timedelta
+from datetime import datetime
 import pandas as pd
 import numpy as np
 import streamlit as st
 
-# --- AYARLAR ---
-ABONE_SIFRESI = st.secrets.get("ABONE_SIFRESI", "emlak2026")
-ADMIN_SIFRESI = st.secrets.get("ADMIN_SIFRESI", "admin2026")
-UCRETSIZ_ETKILESIM_LIMITI = 2
-AKTIF_TASARIM = "Tasarım 3 (Editoryal Finans)"
-
+# ---------------------------------------------------------
+# 1. SAYFA VE GÜVENLİK AYARLARI
+# ---------------------------------------------------------
 st.set_page_config(
     page_title="Konut & Kira Getiri Endeksi",
+    page_icon="📊",
     layout="wide",
     initial_sidebar_state="expanded"
 )
 
-# --- TASARIM 3: EDİTORYAL & FİNANSAL STİL ---
+ABONE_SIFRESI = st.secrets.get("ABONE_SIFRESI", "emlak2026")
+ADMIN_SIFRESI = st.secrets.get("ADMIN_SIFRESI", "admin2026")
+
+NOT_DOSYASI = "not.txt"
+VARSAYILAN_NOT = (
+    "Seçili bölgedeki güncel satılık ve kiralık ilanlar taranmıştır. "
+    "Amortisman süresi 12 yılın altında kalan mahalleler nakit akışı açısından öne çıkmaktadır."
+)
+
+def piyasa_notunu_oku():
+    if os.path.exists(NOT_DOSYASI):
+        try:
+            with open(NOT_DOSYASI, "r", encoding="utf-8") as f:
+                icerik = f.read().strip()
+                if icerik:
+                    return icerik
+        except Exception:
+            pass
+    return VARSAYILAN_NOT
+
+if "abone_giris" not in st.session_state:
+    st.session_state["abone_giris"] = False
+if "admin_giris" not in st.session_state:
+    st.session_state["admin_giris"] = False
+if "filtre_sayaci" not in st.session_state:
+    st.session_state["filtre_sayaci"] = 0
+if "son_filtre_imzasi" not in st.session_state:
+    st.session_state["son_filtre_imzasi"] = None
+if "piyasa_notu" not in st.session_state:
+    st.session_state["piyasa_notu"] = piyasa_notunu_oku()
+
+# ---------------------------------------------------------
+# 2. STİL (KOYU TEMA & KURUMSAL BÜLTEN GÖRÜNÜMÜ)
+# ---------------------------------------------------------
 st.markdown("""
 <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
-
-    html, body, [class*="css"] {
-        font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-    }
-
-    .block-container {
-        padding-top: 2.2rem;
-        padding-bottom: 4rem;
-        max-width: 1280px;
-    }
-
-    .editorial-header {
-        border-bottom: 1px solid rgba(128, 128, 128, 0.25);
-        padding-bottom: 1.2rem;
-        margin-bottom: 1.5rem;
-        display: flex;
-        justify-content: space-between;
-        align-items: flex-end;
-        flex-wrap: wrap;
-        gap: 1rem;
-    }
-    .brand-kicker {
-        font-size: 0.75rem;
-        font-weight: 600;
-        text-transform: uppercase;
-        letter-spacing: 0.08em;
-        color: #2563eb;
-        margin-bottom: 0.3rem;
-    }
-    .editorial-title {
-        font-size: 1.85rem;
+    .ust-etiket {
+        color: #3b82f6;
+        font-size: 0.78rem;
         font-weight: 700;
-        letter-spacing: -0.025em;
-        margin: 0;
-        line-height: 1.2;
-    }
-    .editorial-subtitle {
-        font-size: 0.92rem;
-        opacity: 0.72;
-        margin-top: 0.35rem;
-        margin-bottom: 0;
-    }
-
-    .pill-active {
-        font-size: 0.78rem;
-        font-weight: 500;
-        padding: 4px 12px;
-        border-radius: 6px;
-        background-color: rgba(22, 163, 74, 0.12);
-        color: #16a34a;
-        border: 1px solid rgba(22, 163, 74, 0.25);
-    }
-    .pill-guest {
-        font-size: 0.78rem;
-        font-weight: 500;
-        padding: 4px 12px;
-        border-radius: 6px;
-        background-color: rgba(217, 119, 6, 0.12);
-        color: #d97706;
-        border: 1px solid rgba(217, 119, 6, 0.25);
-    }
-
-    div[data-testid="stMetric"] {
-        background-color: rgba(128, 128, 128, 0.04);
-        border: 1px solid rgba(128, 128, 128, 0.18);
-        border-radius: 8px;
-        padding: 1rem 1.15rem;
-    }
-    div[data-testid="stMetricLabel"] {
-        font-size: 0.8rem !important;
-        font-weight: 500 !important;
-        opacity: 0.75;
-    }
-    div[data-testid="stMetricValue"] {
-        font-size: 1.55rem !important;
-        font-weight: 700 !important;
-        font-variant-numeric: tabular-nums;
-        letter-spacing: -0.02em;
-    }
-
-    .market-note {
-        border-left: 3px solid #2563eb;
-        background-color: rgba(37, 99, 235, 0.05);
-        padding: 0.85rem 1.1rem;
-        border-radius: 0 6px 6px 0;
-        font-size: 0.9rem;
-        line-height: 1.5;
-        margin-bottom: 1.4rem;
-    }
-    .market-note-title {
-        font-weight: 600;
-        font-size: 0.8rem;
+        letter-spacing: 0.08em;
         text-transform: uppercase;
-        letter-spacing: 0.04em;
-        color: #2563eb;
-        display: block;
-        margin-bottom: 0.25rem;
+        margin-bottom: 4px;
     }
-
+    .ana-baslik {
+        font-size: 2.3rem;
+        font-weight: 800;
+        margin: 0 0 6px 0;
+        line-height: 1.15;
+    }
+    .alt-aciklama {
+        color: #9ca3af;
+        font-size: 0.98rem;
+        margin-bottom: 18px;
+    }
+    .onizleme-rozet {
+        background-color: rgba(245, 158, 11, 0.14);
+        border: 1px solid rgba(245, 158, 11, 0.45);
+        color: #fbbf24;
+        padding: 6px 12px;
+        border-radius: 6px;
+        font-size: 0.82rem;
+        font-weight: 600;
+        display: inline-block;
+        margin-top: 12px;
+    }
+    .abone-rozet {
+        background-color: rgba(16, 185, 129, 0.14);
+        border: 1px solid rgba(16, 185, 129, 0.45);
+        color: #34d399;
+        padding: 6px 12px;
+        border-radius: 6px;
+        font-size: 0.82rem;
+        font-weight: 600;
+        display: inline-block;
+        margin-top: 12px;
+    }
+    .piyasa-notu-kutu {
+        background-color: #111827;
+        border: 1px solid #1f2937;
+        border-left: 4px solid #3b82f6;
+        border-radius: 8px;
+        padding: 14px 18px;
+        margin: 14px 0 20px 0;
+    }
+    .piyasa-notu-baslik {
+        color: #3b82f6;
+        font-size: 0.76rem;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        margin-bottom: 6px;
+    }
+    .piyasa-notu-metin {
+        color: #e5e7eb;
+        font-size: 0.93rem;
+        line-height: 1.5;
+        margin: 0;
+    }
+    .metrik-kart {
+        background-color: #14171f;
+        border: 1px solid #262b36;
+        border-radius: 10px;
+        padding: 16px 18px;
+        height: 100%;
+    }
+    .metrik-etiket {
+        color: #9ca3af;
+        font-size: 0.82rem;
+        margin-bottom: 6px;
+    }
+    .metrik-deger {
+        font-size: 1.65rem;
+        font-weight: 700;
+        color: #f9fafb;
+        margin-bottom: 4px;
+    }
+    .metrik-alt {
+        background-color: rgba(16, 185, 129, 0.14);
+        color: #34d399;
+        font-size: 0.78rem;
+        padding: 3px 8px;
+        border-radius: 5px;
+        display: inline-block;
+    }
     .subtle-footer {
         position: fixed;
-        bottom: 12px;
-        right: 16px;
-        background-color: var(--background-color);
-        border: 1px solid rgba(128, 128, 128, 0.25);
-        border-radius: 6px;
-        padding: 5px 11px;
-        font-size: 0.74rem;
-        opacity: 0.85;
-        z-index: 9999;
-        font-variant-numeric: tabular-nums;
+        bottom: 10px;
+        right: 175px;
+        font-size: 0.75rem;
+        color: #6b7280;
+        z-index: 999;
     }
 </style>
 """, unsafe_allow_html=True)
 
-# --- TARİH VE SON VERİ GÜNCELLEME ZAMANI ---
-tr_saat_dilimi = timezone(timedelta(hours=3))
-simdi_tr = datetime.now(tr_saat_dilimi)
-tarih_metni = simdi_tr.strftime("%d.%m.%Y %H:%M")
-
-csv_dosyalari = glob.glob("*.csv")
-if csv_dosyalari:
-    en_son_zaman = max(os.path.getmtime(f) for f in csv_dosyalari)
-    veri_guncelleme = datetime.fromtimestamp(en_son_zaman, tz=tr_saat_dilimi).strftime("%d.%m.%Y %H:%M")
-else:
-    veri_guncelleme = tarih_metni
-
-st.markdown(f"""
-<div class="subtle-footer">
-    Veri Güncelleme: <strong>{veri_guncelleme}</strong> &nbsp;·&nbsp; {tarih_metni} TSİ
-</div>
-""", unsafe_allow_html=True)
-
-# --- OTURUM VE ETKİLEŞİM TAKİBİ ---
-if "giris_yapildi" not in st.session_state:
-    st.session_state["giris_yapildi"] = False
-if "admin_modu" not in st.session_state:
-    st.session_state["admin_modu"] = False
-if "etkilesim" not in st.session_state:
-    st.session_state["etkilesim"] = 0
-
-def etkilesim_artir():
-    if not st.session_state["giris_yapildi"]:
-        st.session_state["etkilesim"] += 1
-
-# --- VERİ TEMİZLEME VE KONUM AYRIŞTIRMA ---
-def sayi_temizle(deger):
-    if pd.isna(deger):
+# ---------------------------------------------------------
+# 3. VERİ OKUMA, TEMİZLEME VE TEKİLLEŞTİRME MOTORU
+# ---------------------------------------------------------
+def sayi_temizle(val):
+    if pd.isna(val):
         return np.nan
-    rakamlar = re.sub(r"[^\d]", "", str(deger))
-    return float(rakamlar) if rakamlar else np.nan
+    s = str(val)
+    rakamlar = re.findall(r"\d+", s.replace(".", "").replace(",", ""))
+    if not rakamlar:
+        return np.nan
+    try:
+        return float("".join(rakamlar))
+    except Exception:
+        return np.nan
 
-def sutun_bul(df, desen, isim_ipucu=None, min_deger=None):
-    if isim_ipucu:
-        for col in df.columns:
-            if isim_ipucu in col.lower():
-                if min_deger is not None:
-                    if df[col].apply(sayi_temizle).median() >= min_deger:
-                        return df[col]
-                else:
-                    return df[col]
+def konum_ayristir(metin):
+    if pd.isna(metin):
+        return ("Bilinmiyor", "Merkez", "Diğer")
+    parcalar = [p.strip() for p in re.split(r"[-/,|\n]", str(metin)) if p.strip()]
+    il = parcalar[0].title() if len(parcalar) >= 1 else "Bilinmiyor"
+    ilce = parcalar[1].title() if len(parcalar) >= 2 else "Merkez"
+    mahalle = parcalar[2].title() if len(parcalar) >= 3 else "Diğer"
+    return (il, ilce, mahalle)
+
+def csv_isle(ham_df, dosya_adi):
+    df = ham_df.copy()
+    dosya_kucuk = dosya_adi.lower()
+    varsayilan_tur = "Kiralık" if "kiralik" in dosya_kucuk else "Satılık"
+
+    # Sütun eşleştirme (Hepsiemlak scraper çıktılarına uyumlu)
+    fiyat_col, m2_col, oda_col, yas_col, konum_col, link_col = None, None, None, None, None, None
+
     for col in df.columns:
-        ornekler = df[col].dropna().astype(str).head(15).tolist()
-        if any(re.search(desen, x, re.IGNORECASE) for x in ornekler):
-            if min_deger is not None:
-                if df[col].apply(sayi_temizle).median() >= min_deger:
-                    return df[col]
-            else:
-                return df[col]
-    return pd.Series([np.nan] * len(df))
+        ornek = " ".join(df[col].dropna().astype(str).head(15).tolist()).lower()
+        col_l = col.lower()
+        if not link_col and ("hepsiemlak.com" in ornek or "http" in ornek or "href" in col_l or "link" in col_l):
+            link_col = col
+        elif not fiyat_col and ("tl" in ornek or "₺" in ornek or "price" in col_l or "fiyat" in col_l):
+            fiyat_col = col
+        elif not m2_col and ("m²" in ornek or "m2" in ornek or "brüt" in ornek):
+            m2_col = col
+        elif not oda_col and re.search(r"\b[1-6]\+[0-2]\b", ornek):
+            oda_col = col
+        elif not yas_col and ("yaşında" in ornek or "sıfır" in ornek or "bina" in ornek):
+            yas_col = col
+        elif not konum_col and ("mah" in ornek or "karaman" in ornek or "konya" in ornek or "ankara" in ornek or "ilçe" in col_l or "konum" in col_l):
+            konum_col = col
 
-def konum_ayristir(konum_str):
-    if pd.isna(konum_str) or "/" not in str(konum_str):
-        return "Bilinmiyor", "Bilinmiyor", "Bilinmiyor"
-    parcalar = [p.strip() for p in str(konum_str).split("/")]
-    sehir = parcalar[0] if len(parcalar) >= 1 else "Bilinmiyor"
-    ilce = parcalar[1] if len(parcalar) >= 2 else "Merkez"
-    mahalle = parcalar[-1] if len(parcalar) >= 3 else "Bilinmiyor"
-    return sehir, ilce, mahalle
+    sonuc = pd.DataFrame()
+    sonuc["fiyat"] = df[fiyat_col].apply(sayi_temizle) if fiyat_col else np.nan
+    sonuc["m2"] = df[m2_col].apply(sayi_temizle) if m2_col else np.nan
+    sonuc["oda"] = df[oda_col].astype(str).str.extract(r"(\d\+\d|Stüdyo)", expand=False).fillna("Belirtilmemiş") if oda_col else "Belirtilmemiş"
+    sonuc["bina_yasi"] = df[yas_col].fillna("-").astype(str).str.strip() if yas_col else "-"
+    sonuc["ilan_linki"] = df[link_col].fillna("").astype(str).str.strip() if link_col else ""
 
-def csv_isle(ham_df, dosya_adi=""):
-    df = pd.DataFrame()
-    df["link"] = sutun_bul(ham_df, r"hepsiemlak\.com", "href")
-    df["baslik"] = sutun_bul(ham_df, r".{15,}", "title")
-    df["fiyat"] = sutun_bul(ham_df, r"\d{1,3}(\.\d{3})+", "price", min_deger=3000).apply(sayi_temizle)
-    df["m2"] = sutun_bul(ham_df, r"\d+\s*m²", "spec-item 3").apply(sayi_temizle)
-    df["oda"] = sutun_bul(ham_df, r"\d+\s*\+\s*\d+", "spec-item 2")
-    df["bina_yasi"] = sutun_bul(ham_df, r"(Yaşında|Sıfır Bina)", "spec-item 4")
+    if konum_col:
+        konumlar = df[konum_col].apply(konum_ayristir)
+        sonuc["il"] = [k[0] for k in konumlar]
+        sonuc["ilce"] = [k[1] for k in konumlar]
+        sonuc["mahalle"] = [k[2] for k in konumlar]
+    else:
+        sehir_tahmin = "Karaman"
+        if "konya" in dosya_kucuk:
+            sehir_tahmin = "Konya"
+        elif "ankara" in dosya_kucuk:
+            sehir_tahmin = "Ankara"
+        sonuc["il"] = sehir_tahmin
+        sonuc["ilce"] = "Merkez"
+        sonuc["mahalle"] = "Diğer"
 
-    konum_serisi = sutun_bul(ham_df, r"/", "location")
-    ayrilmis = konum_serisi.apply(konum_ayristir)
-    df["sehir"] = [x[0] for x in ayrilmis]
-    df["ilce"] = [x[1] for x in ayrilmis]
-    df["mahalle"] = [x[2] for x in ayrilmis]
+    sonuc["tur"] = varsayilan_tur
+    # Satılık/Kiralık fiyat eşiğine göre otomatik düzeltme
+    sonuc.loc[(sonuc["fiyat"] > 0) & (sonuc["fiyat"] < 150000), "tur"] = "Kiralık"
+    sonuc.loc[sonuc["fiyat"] >= 150000, "tur"] = "Satılık"
 
-    df["tip"] = df["link"].apply(
-        lambda x: "Kiralık" if "kiralik" in (str(x) + " " + dosya_adi).lower() else "Satılık"
-    )
-    df = df[~df["link"].astype(str).str.contains("villa|arsa|isyeri|mustakil", case=False, na=False)]
-    return df
+    sonuc = sonuc[(sonuc["fiyat"] > 500) & (sonuc["m2"] >= 20) & (sonuc["m2"] <= 1000)].copy()
+    sonuc["birim_fiyat"] = sonuc["fiyat"] / sonuc["m2"]
+    return sonuc
 
 def yerel_verileri_yukle():
     dosyalar = glob.glob("*.csv")
+    # Dosyaları yüklenme/değiştirilme tarihine göre eskiden yeniye sırala (en yeni en sonda kalır)
+    dosyalar.sort(key=os.path.getmtime)
+
     tum_listeler = []
     for dosya in dosyalar:
-        ham = pd.read_csv(dosya, dtype=str)
-        tum_listeler.append(csv_isle(ham, dosya))
+        ham = None
+        for enc in ["utf-8", "utf-8-sig", "cp1254", "latin1"]:
+            try:
+                ham = pd.read_csv(dosya, dtype=str, sep=None, engine="python", encoding=enc)
+                if ham is not None and not ham.empty:
+                    break
+            except Exception:
+                continue
+        if ham is not None and not ham.empty:
+            try:
+                tum_listeler.append(csv_isle(ham, dosya))
+            except Exception:
+                continue
+
     if not tum_listeler:
         return pd.DataFrame()
-    return temizle_ve_birlestir(tum_listeler)
 
-def temizle_ve_birlestir(liste):
-    veri = pd.concat(liste, ignore_index=True).drop_duplicates(subset=["link"])
-    daireler = veri.dropna(subset=["fiyat", "m2"]).copy()
-    daireler = daireler[(daireler["m2"] >= 30) & (daireler["m2"] <= 500) & (daireler["fiyat"] >= 3000)]
-    daireler["m2_fiyat"] = (daireler["fiyat"] / daireler["m2"]).round(0)
-    return daireler
+    df = pd.concat(tum_listeler, ignore_index=True)
 
-# --- KİLİT EKRANI ---
-if not st.session_state["giris_yapildi"] and st.session_state["etkilesim"] > UCRETSIZ_ETKILESIM_LIMITI:
-    st.markdown("""
-    <div class="editorial-header">
-        <div>
-            <div class="brand-kicker">Abone Erişimi</div>
-            <h1 class="editorial-title">Ücretsiz önizleme sınırına ulaştınız</h1>
-            <p class="editorial-subtitle">Şehir ve ilçe bazlı filtrelemeye devam etmek, ilan bağlantılarını açmak ve mahalle amortisman tablolarını incelemek için erişim şifrenizi girin.</p>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+    # Mükerrer ilan temizleme ve fiyat düşüşü yakalama
+    if "ilan_linki" in df.columns and "fiyat" in df.columns:
+        linkli = df[df["ilan_linki"].str.startswith("http")].copy()
+        linksiz = df[~df["ilan_linki"].str.startswith("http")].copy()
 
-    col_g1, col_g2 = st.columns([1, 2])
-    with col_g1:
-        girilen_sifre = st.text_input("Erişim Şifresi", type="password", placeholder="Bülten şifreniz")
-        if st.button("Devam Et", type="primary", use_container_width=True):
-            if girilen_sifre == ABONE_SIFRESI:
-                st.session_state["giris_yapildi"] = True
+        if not linkli.empty:
+            ilk_fiyatlar = linkli.groupby("ilan_linki")["fiyat"].first()
+            linkli["eski_fiyat"] = linkli["ilan_linki"].map(ilk_fiyatlar)
+            linkli = linkli.drop_duplicates(subset=["ilan_linki"], keep="last")
+            linkli["Fiyat Durumu"] = linkli.apply(
+                lambda r: f"🔻 Düştü (Eski: {r['eski_fiyat']:,.0f} TL)"
+                if pd.notna(r["eski_fiyat"]) and r["fiyat"] < r["eski_fiyat"]
+                else "Güncel",
+                axis=1
+            )
+        if not linksiz.empty:
+            linksiz = linksiz.drop_duplicates(subset=["il", "ilce", "mahalle", "oda", "m2", "fiyat"], keep="last")
+            linksiz["Fiyat Durumu"] = "Güncel"
+
+        df = pd.concat([linkli, linksiz], ignore_index=True)
+
+    return df
+
+df_tum = yerel_verileri_yukle()
+
+# ---------------------------------------------------------
+# 4. SOL MENÜ: BÖLGE FİLTRELERİ, ABONE & YÖNETİCİ GİRİŞİ
+# ---------------------------------------------------------
+with st.sidebar:
+    st.subheader("Bölge Seçimi")
+
+    if df_tum.empty:
+        st.warning("Henüz CSV veri dosyası bulunamadı.")
+        secili_il, secili_ilce, secili_mahalle, secili_oda, maks_butce = "Karaman", "Tüm ilçeler", "Tüm mahalleler", "Tümü", 0
+    else:
+        iller = sorted(df_tum["il"].dropna().unique().tolist())
+        varsayilan_idx = iller.index("Karaman") if "Karaman" in iller else 0
+        secili_il = st.selectbox("İl", iller, index=varsayilan_idx)
+
+        df_il = df_tum[df_tum["il"] == secili_il]
+        ilceler = ["Tüm ilçeler"] + sorted(df_il["ilce"].dropna().unique().tolist())
+        secili_ilce = st.selectbox("İlçe", ilceler)
+
+        df_ilce = df_il if secili_ilce == "Tüm ilçeler" else df_il[df_il["ilce"] == secili_ilce]
+        mahalleler = ["Tüm mahalleler"] + sorted(df_ilce["mahalle"].dropna().unique().tolist())
+        secili_mahalle = st.selectbox("Mahalle", mahalleler)
+
+        odalar = ["Tümü"] + sorted(df_ilce["oda"].dropna().unique().tolist())
+        secili_oda = st.selectbox("Oda Sayısı", odalar)
+
+        maks_butce = st.number_input(
+            "Maksimum Satış Bütçesi (TL)",
+            min_value=0,
+            value=0,
+            step=250000,
+            help="0 bırakırsanız tüm bütçeler listelenir."
+        )
+
+    st.markdown("---")
+    st.subheader("Abone Girişi")
+    if not st.session_state["abone_giris"]:
+        girilen_sifre = st.text_input("Şifre", type="password", placeholder="Erişim şifresi")
+        if st.button("Oturum Aç", use_container_width=True):
+            if girilen_sifre == ADMIN_SIFRESI:
+                st.session_state["abone_giris"] = True
+                st.session_state["admin_giris"] = True
                 st.rerun()
-            elif girilen_sifre == ADMIN_SIFRESI:
-                st.session_state["giris_yapildi"] = True
-                st.session_state["admin_modu"] = True
+            elif girilen_sifre == ABONE_SIFRESI:
+                st.session_state["abone_giris"] = True
+                st.session_state["admin_giris"] = False
                 st.rerun()
             else:
-                st.error("Şifre doğrulanamadı. Güncel şifre haftalık bülten e-postanızın alt bölümünde yer alır.")
-    st.stop()
+                st.error("Hatalı erişim şifresi.")
+    else:
+        rol_etiketi = "Yönetici Oturumu Aktif" if st.session_state["admin_giris"] else "Abone Oturumu Aktif"
+        st.success(rol_etiketi)
+        if st.button("Çıkış Yap", use_container_width=True):
+            st.session_state["abone_giris"] = False
+            st.session_state["admin_giris"] = False
+            st.rerun()
 
-# --- ÜST BAŞLIK ---
-if not st.session_state["giris_yapildi"]:
-    kalan = max(0, UCRETSIZ_ETKILESIM_LIMITI - st.session_state["etkilesim"])
-    durum_rozeti = f'<span class="pill-guest">Önizleme Modu · Kalan filtreleme hakkı: {kalan}</span>'
-elif st.session_state["admin_modu"]:
-    durum_rozeti = '<span class="pill-active">Yönetici Oturumu · Tam Erişim</span>'
-else:
-    durum_rozeti = '<span class="pill-active">Abone Oturumu · Tam Erişim</span>'
+    # SADECE ADMİN GİRİŞİ YAPILDIĞINDA GÖRÜNEN PİYASA NOTU EDİTÖRÜ
+    if st.session_state.get("admin_giris", False):
+        st.markdown("---")
+        st.subheader("🛠️ Yönetici: Piyasa Notu")
+        yeni_not = st.text_area(
+            "Orta ekranda herkesin göreceği not:",
+            value=st.session_state["piyasa_notu"],
+            height=130
+        )
+        if st.button("Notu Yayınla", use_container_width=True):
+            with open(NOT_DOSYASI, "w", encoding="utf-8") as f:
+                f.write(yeni_not.strip())
+            st.session_state["piyasa_notu"] = yeni_not.strip()
+            st.success("Piyasa notu güncellendi!")
+            st.rerun()
+
+# ---------------------------------------------------------
+# 5. ÖNİZLEME FİLTRELEME LİMİT KONTROLÜ
+# ---------------------------------------------------------
+filtre_imzasi = (secili_il, secili_ilce, secili_mahalle, secili_oda, maks_butce)
+if st.session_state["son_filtre_imzasi"] is None:
+    st.session_state["son_filtre_imzasi"] = filtre_imzasi
+elif st.session_state["son_filtre_imzasi"] != filtre_imzasi:
+    st.session_state["son_filtre_imzasi"] = filtre_imzasi
+    if not st.session_state["abone_giris"]:
+        st.session_state["filtre_sayaci"] += 1
+
+kalan_hak = max(0, 2 - st.session_state["filtre_sayaci"])
+kilitli = (not st.session_state["abone_giris"]) and (st.session_state["filtre_sayaci"] > 2)
+
+# ---------------------------------------------------------
+# 6. ÜST BAŞLIK VE HAFTALIK PİYASA NOTU (HERKES GÖRÜR)
+# ---------------------------------------------------------
+col_baslik, col_durum = st.columns([4, 1.3])
+with col_baslik:
+    st.markdown('<div class="ust-etiket">BÖLGESEL GAYRİMENKUL VERİ BÜLTENİ</div>', unsafe_allow_html=True)
+    st.markdown('<h1 class="ana-baslik">Konut & Kira Getiri Endeksi</h1>', unsafe_allow_html=True)
+    st.markdown('<div class="alt-aciklama">İlan verilerinden medyan metrekare fiyat sapmaları ve mahalle bazlı geri dönüş süreleri</div>', unsafe_allow_html=True)
+
+with col_durum:
+    if st.session_state["abone_giris"]:
+        st.markdown('<div class="abone-rozet">Tam Erişim Modu • Sınırsız</div>', unsafe_allow_html=True)
+    else:
+        st.markdown(f'<div class="onizleme-rozet">Önizleme Modu • Kalan filtreleme hakkı: {kalan_hak}</div>', unsafe_allow_html=True)
+
+st.subheader(f"{secili_il} — {secili_ilce}")
 
 st.markdown(f"""
-<div class="editorial-header">
-    <div>
-        <div class="brand-kicker">Bölgesel Gayrimenkul Veri Bülteni</div>
-        <h1 class="editorial-title">Konut & Kira Getiri Endeksi</h1>
-        <p class="editorial-subtitle">İlan verilerinden medyan metrekare fiyat sapmaları ve mahalle bazlı geri dönüş süreleri</p>
-    </div>
-    <div>{durum_rozeti}</div>
+<div class="piyasa-notu-kutu">
+    <div class="piyasa-notu-baslik">HAFTALIK PİYASA NOTU</div>
+    <p class="piyasa-notu-metin">{st.session_state["piyasa_notu"]}</p>
 </div>
 """, unsafe_allow_html=True)
 
-df = yerel_verileri_yukle()
-
-# --- SOL KONTROL PANELİ ---
-st.sidebar.header("Bölge Seçimi")
-
-if not df.empty and "sehir" in df.columns:
-    sehir_listesi = sorted(df["sehir"].unique())
-    secilen_sehir = st.sidebar.selectbox("İl", options=sehir_listesi, on_change=etkilesim_artir)
-
-    sehir_df = df[df["sehir"] == secilen_sehir]
-    ilce_listesi = sorted(sehir_df["ilce"].unique())
-    secilen_ilceler = st.sidebar.multiselect("İlçe", options=ilce_listesi, placeholder="Tüm ilçeler", on_change=etkilesim_artir)
-
-    ilce_df = sehir_df[sehir_df["ilce"].isin(secilen_ilceler)] if secilen_ilceler else sehir_df
-    mahalle_listesi = sorted(ilce_df["mahalle"].unique())
-    secilen_mahalleler = st.sidebar.multiselect("Mahalle", options=mahalle_listesi, placeholder="Tüm mahalleler", on_change=etkilesim_artir)
-
-    secilen_odalar = st.sidebar.multiselect("Oda Sayısı", options=sorted(ilce_df["oda"].dropna().unique()), placeholder="Tümü", on_change=etkilesim_artir)
-    max_butce = st.sidebar.number_input("Maksimum Satış Bütçesi (TL)", min_value=0, step=250000, value=0, help="0 bırakıldığında sınır uygulanmaz", on_change=etkilesim_artir)
-else:
-    secilen_sehir = "Bilinmiyor"
-    secilen_ilceler, secilen_mahalleler, secilen_odalar, max_butce = [], [], [], 0
-
-# Sol Menü Abone / Yönetici Giriş Kutusu
-if not st.session_state["giris_yapildi"]:
-    st.sidebar.markdown("---")
-    st.sidebar.subheader("Abone Girişi")
-    yan_sifre = st.sidebar.text_input("Şifre", type="password", key="yan_sifre_input", placeholder="Erişim şifresi")
-    if st.sidebar.button("Oturum Aç", use_container_width=True):
-        if yan_sifre == ABONE_SIFRESI:
-            st.session_state["giris_yapildi"] = True
-            st.rerun()
-        elif yan_sifre == ADMIN_SIFRESI:
-            st.session_state["giris_yapildi"] = True
-            st.session_state["admin_modu"] = True
-            st.rerun()
-        else:
-            st.sidebar.error("Geçersiz şifre")
-
-st.sidebar.markdown("---")
-st.sidebar.subheader("Piyasa Notu")
-editor_notu = st.sidebar.text_area(
-    "Haftalık değerlendirme metni",
-    "Seçili bölgedeki güncel satılık ve kiralık ilanlar taranmıştır. Amortisman süresi 12 yılın altında kalan mahalleler nakit akışı açısından öne çıkmaktadır.",
-    label_visibility="collapsed"
-)
-
-# Sadece Yönetici Şifresi Girildiğinde Açılır
-if st.session_state.get("admin_modu", False):
-    with st.sidebar.expander("Veri Güncelleme (Yönetici)", expanded=True):
-        yuklenen_dosyalar = st.file_uploader("CSV dosyası yükleyin", type="csv", accept_multiple_files=True)
-        if yuklenen_dosyalar:
-            ek_liste = [csv_isle(pd.read_csv(f, dtype=str), f.name) for f in yuklenen_dosyalar]
-            df = temizle_ve_birlestir(ek_liste)
-            st.success(f"{len(df)} kayıt işlendi.")
-
-st.sidebar.markdown("---")
-st.sidebar.caption(f"Sürüm: {AKTIF_TASARIM}")
-
-if df.empty or "sehir" not in df.columns:
-    st.error("Veri kaynağı bulunamadı. Klasöre CSV dosyası ekleyin.")
+if kilitli:
+    st.warning("Ücretsiz önizleme filtreleme hakkınız doldu. Tüm şehir, ilçe, mahalle analizleri ve ilan bağlantıları için sol menüden **Abone Girişi** yapınız.")
     st.stop()
 
-# Filtreleme Uygula
-filtreli_df = df[df["sehir"] == secilen_sehir].copy()
-if secilen_ilceler:
-    filtreli_df = filtreli_df[filtreli_df["ilce"].isin(secilen_ilceler)]
-if secilen_mahalleler:
-    filtreli_df = filtreli_df[filtreli_df["mahalle"].isin(secilen_mahalleler)]
-if secilen_odalar:
-    filtreli_df = filtreli_df[filtreli_df["oda"].isin(secilen_odalar)]
+if df_tum.empty:
+    st.info("Analiz edilecek CSV dosyası bulunamadı.")
+    st.stop()
 
-satilik = filtreli_df[filtreli_df["tip"] == "Satılık"].copy()
-if max_butce > 0:
-    satilik = satilik[satilik["fiyat"] <= max_butce]
-kiralik = filtreli_df[filtreli_df["tip"] == "Kiralık"].copy()
+# ---------------------------------------------------------
+# 7. FİLTRELEME VE METRİK KARTLARI
+# ---------------------------------------------------------
+df_filtre = df_tum[df_tum["il"] == secili_il].copy()
+if secili_ilce != "Tüm ilçeler":
+    df_filtre = df_filtre[df_filtre["ilce"] == secili_ilce]
+if secili_mahalle != "Tüm mahalleler":
+    df_filtre = df_filtre[df_filtre["mahalle"] == secili_mahalle]
+if secili_oda != "Tümü":
+    df_filtre = df_filtre[df_filtre["oda"] == secili_oda]
 
-bolge_baslik = f"{secilen_sehir}" + (f" / {', '.join(secilen_ilceler)}" if secilen_ilceler else " — Tüm İlçeler")
-st.markdown(f"#### {bolge_baslik}")
-st.markdown(f'<div class="market-note"><span class="market-note-title">Haftalık Piyasa Notu</span>{editor_notu}</div>', unsafe_allow_html=True)
+satilik_df = df_filtre[df_filtre["tur"] == "Satılık"].copy()
+kiralik_df = df_filtre[df_filtre["tur"] == "Kiralık"].copy()
 
-# Üst KPI Kartları
-col1, col2, col3, col4 = st.columns(4)
-col1.metric("Örneklem Hacmi", f"{len(satilik) + len(kiralik)} İlan", f"{len(satilik)} satılık, {len(kiralik)} kiralık")
-col2.metric("Medyan Satılık Birim", f"{satilik['m2_fiyat'].median():,.0f} TL/m²" if not satilik.empty else "-")
-col3.metric("Medyan Aylık Kira", f"{kiralik['fiyat'].median():,.0f} TL" if not kiralik.empty else "-")
-col4.metric("Medyan Kiralık Birim", f"{kiralik['m2_fiyat'].median():,.0f} TL/m²" if not kiralik.empty else "-")
+if maks_butce > 0:
+    satilik_df = satilik_df[satilik_df["fiyat"] <= maks_butce]
+
+medyan_satilik_m2 = satilik_df["birim_fiyat"].median() if not satilik_df.empty else 0
+medyan_aylik_kira = kiralik_df["fiyat"].median() if not kiralik_df.empty else 0
+medyan_kiralik_m2 = kiralik_df["birim_fiyat"].median() if not kiralik_df.empty else 0
+
+c1, c2, c3, c4 = st.columns(4)
+with c1:
+    st.markdown(f"""
+    <div class="metrik-kart">
+        <div class="metrik-etiket">Örneklem Hacmi</div>
+        <div class="metrik-deger">{len(satilik_df) + len(kiralik_df)} İlan</div>
+        <div class="metrik-alt">↑ {len(satilik_df)} satılık, {len(kiralik_df)} kiralık</div>
+    </div>
+    """, unsafe_allow_html=True)
+with c2:
+    st.markdown(f"""
+    <div class="metrik-kart">
+        <div class="metrik-etiket">Medyan Satılık Birim</div>
+        <div class="metrik-deger">{medyan_satilik_m2:,.0f} TL/m²</div>
+    </div>
+    """, unsafe_allow_html=True)
+with c3:
+    st.markdown(f"""
+    <div class="metrik-kart">
+        <div class="metrik-etiket">Medyan Aylık Kira</div>
+        <div class="metrik-deger">{medyan_aylik_kira:,.0f} TL</div>
+    </div>
+    """, unsafe_allow_html=True)
+with c4:
+    st.markdown(f"""
+    <div class="metrik-kart">
+        <div class="metrik-etiket">Medyan Kiralık Birim</div>
+        <div class="metrik-deger">{medyan_kiralik_m2:,.0f} TL/m²</div>
+    </div>
+    """, unsafe_allow_html=True)
 
 st.markdown("<br>", unsafe_allow_html=True)
 
-secilen_sekme = st.radio(
-    "Görünüm",
+# ---------------------------------------------------------
+# 8. SEKMELER (SATILIK, KİRALIK, AMORTİSMAN, HESAPLAYICI)
+# ---------------------------------------------------------
+sekme = st.radio(
+    "Görünüm Seçin",
     ["Satılık Fırsatlar", "Kiralık Fırsatlar", "Amortisman & Getiri", "Getiri Hesaplayıcı"],
     horizontal=True,
-    label_visibility="collapsed",
-    on_change=etkilesim_artir
+    label_visibility="collapsed"
 )
-
 st.markdown("---")
 
-if secilen_sekme == "Satılık Fırsatlar":
-    st.subheader(f"{secilen_sehir} Medyanının Altında Fiyatlanan Satılık Konutlar")
-    if not satilik.empty:
-        genel_medyan = satilik["m2_fiyat"].median()
-        satilik["Sapma (%)"] = (((satilik["m2_fiyat"] - genel_medyan) / genel_medyan) * 100).round(1)
-        firsatlar = satilik.sort_values("m2_fiyat").head(15).copy()
+if sekme == "Satılık Fırsatlar":
+    st.subheader(f"{secili_il} Medyanının Altında Fiyatlanan Satılık Konutlar")
+    if satilik_df.empty or medyan_satilik_m2 <= 0:
+        st.info("Seçili kriterlerde satılık ilan bulunamadı.")
+    else:
+        satilik_df["Sapma (%)"] = ((satilik_df["birim_fiyat"] - medyan_satilik_m2) / medyan_satilik_m2) * 100
+        firsat_satilik = satilik_df[satilik_df["Sapma (%)"] <= 0].sort_values("Sapma (%)")
+        gosterilecek = firsat_satilik if not firsat_satilik.empty else satilik_df.sort_values("Sapma (%)")
 
-        if not st.session_state["giris_yapildi"]:
-            firsatlar["link"] = "Abone erişimi gerekli"
+        tablo = pd.DataFrame({
+            "İlçe": gosterilecek["ilce"],
+            "Mahalle": gosterilecek["mahalle"],
+            "Oda": gosterilecek["oda"],
+            "Brüt m²": gosterilecek["m2"].map(lambda x: f"{x:,.0f}"),
+            "Fiyat": gosterilecek["fiyat"].map(lambda x: f"{x:,.0f} TL"),
+            "Birim Fiyat": gosterilecek["birim_fiyat"].map(lambda x: f"{x:,.0f} TL/m²"),
+            "Sapma (%)": gosterilecek["Sapma (%)"].map(lambda x: f"%{x:.1f}"),
+            "Durum": gosterilecek.get("Fiyat Durumu", "Güncel"),
+            "Bina Yaşı": gosterilecek["bina_yasi"],
+            "İlan Bağlantısı": gosterilecek["ilan_linki"] if st.session_state["abone_giris"] else "🔒 Abone Girişi Gerekli"
+        })
+
+        if st.session_state["abone_giris"]:
             st.dataframe(
-                firsatlar[["ilce", "mahalle", "oda", "m2", "fiyat", "m2_fiyat", "Sapma (%)", "bina_yasi", "link"]],
-                column_config={
-                    "ilce": "İlçe",
-                    "mahalle": "Mahalle",
-                    "oda": "Oda",
-                    "m2": "Brüt m²",
-                    "fiyat": st.column_config.NumberColumn("Fiyat", format="%d TL"),
-                    "m2_fiyat": st.column_config.NumberColumn("Birim Fiyat", format="%d TL/m²"),
-                    "bina_yasi": "Bina Yaşı",
-                    "link": "İlan Bağlantısı",
-                },
+                tablo,
+                use_container_width=True,
                 hide_index=True,
-                use_container_width=True
+                column_config={"İlan Bağlantısı": st.column_config.LinkColumn("İlan Bağlantısı", display_text="İlanı Görüntüle")}
             )
         else:
-            st.dataframe(
-                firsatlar[["ilce", "mahalle", "oda", "m2", "fiyat", "m2_fiyat", "Sapma (%)", "bina_yasi", "link"]],
-                column_config={
-                    "ilce": "İlçe",
-                    "mahalle": "Mahalle",
-                    "oda": "Oda",
-                    "m2": "Brüt m²",
-                    "fiyat": st.column_config.NumberColumn("Fiyat", format="%d TL"),
-                    "m2_fiyat": st.column_config.NumberColumn("Birim Fiyat", format="%d TL/m²"),
-                    "bina_yasi": "Bina Yaşı",
-                    "link": st.column_config.LinkColumn("İlan Bağlantısı", display_text="İlanı Görüntüle"),
-                },
-                hide_index=True,
-                use_container_width=True
-            )
+            st.dataframe(tablo.head(10), use_container_width=True, hide_index=True)
 
-elif secilen_sekme == "Kiralık Fırsatlar":
-    st.subheader(f"{secilen_sehir} Medyanının Altında Fiyatlanan Kiralık Konutlar")
-    if not kiralik.empty:
-        kira_medyan_m2 = kiralik["m2_fiyat"].median()
-        kiralik["Sapma (%)"] = (((kiralik["m2_fiyat"] - kira_medyan_m2) / kira_medyan_m2) * 100).round(1)
-        kira_firsatlar = kiralik.sort_values("m2_fiyat").head(15).copy()
+elif sekme == "Kiralık Fırsatlar":
+    st.subheader(f"{secili_il} Medyanının Altında Fiyatlanan Kiralık Konutlar")
+    if kiralik_df.empty or medyan_kiralik_m2 <= 0:
+        st.info("Seçili kriterlerde kiralık ilan bulunamadı.")
+    else:
+        kiralik_df["Sapma (%)"] = ((kiralik_df["birim_fiyat"] - medyan_kiralik_m2) / medyan_kiralik_m2) * 100
+        gosterilecek = kiralik_df.sort_values("Sapma (%)")
 
-        if not st.session_state["giris_yapildi"]:
-            kira_firsatlar["link"] = "Abone erişimi gerekli"
+        tablo = pd.DataFrame({
+            "İlçe": gosterilecek["ilce"],
+            "Mahalle": gosterilecek["mahalle"],
+            "Oda": gosterilecek["oda"],
+            "Brüt m²": gosterilecek["m2"].map(lambda x: f"{x:,.0f}"),
+            "Aylık Kira": gosterilecek["fiyat"].map(lambda x: f"{x:,.0f} TL"),
+            "Birim Kira": gosterilecek["birim_fiyat"].map(lambda x: f"{x:,.0f} TL/m²"),
+            "Sapma (%)": gosterilecek["Sapma (%)"].map(lambda x: f"%{x:.1f}"),
+            "Durum": gosterilecek.get("Fiyat Durumu", "Güncel"),
+            "İlan Bağlantısı": gosterilecek["ilan_linki"] if st.session_state["abone_giris"] else "🔒 Abone Girişi Gerekli"
+        })
+
+        if st.session_state["abone_giris"]:
             st.dataframe(
-                kira_firsatlar[["ilce", "mahalle", "oda", "m2", "fiyat", "m2_fiyat", "Sapma (%)", "bina_yasi", "link"]],
-                column_config={
-                    "ilce": "İlçe",
-                    "mahalle": "Mahalle",
-                    "oda": "Oda",
-                    "m2": "Brüt m²",
-                    "fiyat": st.column_config.NumberColumn("Aylık Kira", format="%d TL"),
-                    "m2_fiyat": st.column_config.NumberColumn("Birim Kira", format="%d TL/m²"),
-                    "bina_yasi": "Bina Yaşı",
-                    "link": "İlan Bağlantısı",
-                },
+                tablo,
+                use_container_width=True,
                 hide_index=True,
-                use_container_width=True
+                column_config={"İlan Bağlantısı": st.column_config.LinkColumn("İlan Bağlantısı", display_text="İlanı Görüntüle")}
             )
         else:
+            st.dataframe(tablo.head(10), use_container_width=True, hide_index=True)
+
+elif sekme == "Amortisman & Getiri":
+    st.subheader("Mahalle Bazlı Geri Dönüş (Amortisman) Süreleri")
+    if satilik_df.empty or kiralik_df.empty:
+        st.info("Amortisman hesabı için hem satılık hem kiralık ilan verisi gereklidir.")
+    else:
+        s_mah = satilik_df.groupby(["ilce", "mahalle"])["birim_fiyat"].median().reset_index().rename(columns={"birim_fiyat": "satilik_m2"})
+        k_mah = kiralik_df.groupby(["ilce", "mahalle"])["birim_fiyat"].median().reset_index().rename(columns={"birim_fiyat": "kiralik_m2"})
+        birlesik = pd.merge(s_mah, k_mah, on=["ilce", "mahalle"])
+
+        if birlesik.empty:
+            st.info("Aynı mahallede hem satılık hem kiralık eşleşmesi bulunamadı.")
+        else:
+            birlesik["Amortisman (Yıl)"] = (birlesik["satilik_m2"] / (birlesik["kiralik_m2"] * 12)).round(1)
+            birlesik["Brüt Getiri (%)"] = (((birlesik["kiralik_m2"] * 12) / birlesik["satilik_m2"]) * 100).round(2)
+            birlesik = birlesik.sort_values("Amortisman (Yıl)")
+
             st.dataframe(
-                kira_firsatlar[["ilce", "mahalle", "oda", "m2", "fiyat", "m2_fiyat", "Sapma (%)", "bina_yasi", "link"]],
-                column_config={
-                    "ilce": "İlçe",
-                    "mahalle": "Mahalle",
-                    "oda": "Oda",
-                    "m2": "Brüt m²",
-                    "fiyat": st.column_config.NumberColumn("Aylık Kira", format="%d TL"),
-                    "m2_fiyat": st.column_config.NumberColumn("Birim Kira", format="%d TL/m²"),
-                    "bina_yasi": "Bina Yaşı",
-                    "link": st.column_config.LinkColumn("İlan Bağlantısı", display_text="İlanı Görüntüle"),
-                },
-                hide_index=True,
-                use_container_width=True
+                pd.DataFrame({
+                    "İlçe": birlesik["ilce"],
+                    "Mahalle": birlesik["mahalle"],
+                    "Satılık Birim": birlesik["satilik_m2"].map(lambda x: f"{x:,.0f} TL/m²"),
+                    "Kiralık Birim": birlesik["kiralik_m2"].map(lambda x: f"{x:,.0f} TL/m²"),
+                    "Amortisman (Yıl)": birlesik["Amortisman (Yıl)"],
+                    "Yıllık Brüt Getiri": birlesik["Brüt Getiri (%)"].map(lambda x: f"%{x:.2f}")
+                }),
+                use_container_width=True,
+                hide_index=True
             )
 
-elif secilen_sekme == "Amortisman & Getiri":
-    st.subheader(f"{secilen_sehir} — Mahalle Bazlı Geri Dönüş Süresi")
-    if not satilik.empty and not kiralik.empty:
-        satilik["bolge"] = satilik["ilce"] + " / " + satilik["mahalle"]
-        kiralik["bolge"] = kiralik["ilce"] + " / " + kiralik["mahalle"]
+elif sekme == "Getiri Hesaplayıcı":
+    st.subheader("Yatırım & Amortisman Simülatörü")
+    hc1, hc2, hc3 = st.columns(3)
+    with hc1:
+        alis_fiyati = st.number_input("Konut Satın Alma Fiyatı (TL)", min_value=100000, value=3000000, step=100000)
+    with hc2:
+        tadilat_maliyeti = st.number_input("Tadilat & Tapu Masrafı (TL)", min_value=0, value=150000, step=25000)
+    with hc3:
+        beklenen_kira = st.number_input("Beklenen Aylık Kira (TL)", min_value=1000, value=18500, step=500)
 
-        sat_mah = satilik.groupby("bolge")["m2_fiyat"].median()
-        kir_mah = kiralik.groupby("bolge")["m2_fiyat"].median()
-        karsilastirma = pd.DataFrame({"Satılık (TL/m²)": sat_mah, "Kiralık (TL/m²)": kir_mah}).dropna()
+    toplam_yatirim = alis_fiyati + tadilat_maliyeti
+    yillik_kira = beklenen_kira * 12
+    amortisman_yil = toplam_yatirim / yillik_kira if yillik_kira > 0 else 0
+    yillik_getiri = (yillik_kira / toplam_yatirim) * 100 if toplam_yatirim > 0 else 0
 
-        if not karsilastirma.empty:
-            karsilastirma["Amortisman (Yıl)"] = (karsilastirma["Satılık (TL/m²)"] / (karsilastirma["Kiralık (TL/m²)"] * 12)).round(1)
-            karsilastirma["Brüt Getiri (%)"] = ((1 / karsilastirma["Amortisman (Yıl)"]) * 100).round(1)
-            karsilastirma = karsilastirma.sort_values("Amortisman (Yıl)")
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Toplam Yatırım Maliyeti", f"{toplam_yatirim:,.0f} TL")
+    m2.metric("Geri Dönüş Süresi", f"{amortisman_yil:.1f} Yıl")
+    m3.metric("Yıllık Brüt Kira Getirisi", f"%{yillik_getiri:.2f}")
 
-            c1, c2 = st.columns([1.25, 1])
-            with c1:
-                st.dataframe(karsilastirma, use_container_width=True)
-            with c2:
-                st.caption("Amortisman Süresi Karşılaştırması (Yıl)")
-                st.bar_chart(karsilastirma["Amortisman (Yıl)"], color="#2563eb")
-        else:
-            st.info("Seçilen filtrelerde hem satılık hem kiralık ilanı bulunan ortak mahalle eşleşmedi.")
-
-elif secilen_sekme == "Getiri Hesaplayıcı":
-    st.subheader("Yatırım & Amortisman Hesaplayıcı")
-    sc1, sc2, sc3 = st.columns(3)
-    ev_fiyati = sc1.number_input("Satın Alma Bedeli (TL)", min_value=500000, max_value=100000000, value=3250000, step=100000, on_change=etkilesim_artir)
-    aylik_kira = sc2.number_input("Aylık Kira Beklentisi (TL)", min_value=3000, max_value=300000, value=25000, step=1000, on_change=etkilesim_artir)
-    tadilat_masrafi = sc3.number_input("Tapu ve Tadilat Gideri (TL)", min_value=0, max_value=10000000, value=150000, step=25000, on_change=etkilesim_artir)
-
-    toplam_maliyet = ev_fiyati + tadilat_masrafi
-    yillik_kira = aylik_kira * 12
-    amortisman = toplam_maliyet / yillik_kira
-    brut_getiri = (yillik_kira / toplam_maliyet) * 100
-
-    rc1, rc2, rc3 = st.columns(3)
-    rc1.metric("Toplam Maliyet", f"{toplam_maliyet:,.0f} TL")
-    rc2.metric("Amortisman Süresi", f"{amortisman:.1f} Yıl", "15 yıl altı verimli" if amortisman < 15 else "15 yıl üzeri")
-    rc3.metric("Yıllık Brüt Getiri", f"%{brut_getiri:.1f}")
+# Alt bilgi çubuğu ("Manage app" butonuyla çakışmayacak şekilde hizalı)
+guncelleme_zamani = datetime.now().strftime("%d.%m.%Y %H:%M")
+st.markdown(f'<div class="subtle-footer">Veri Güncelleme: {guncelleme_zamani}</div>', unsafe_allow_html=True)
