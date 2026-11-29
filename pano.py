@@ -195,21 +195,23 @@ def akilli_csv_oku(dosya_yolu):
             if not ham_satirlar:
                 continue
 
-            duzeltilmis = []
-            for satir in ham_satirlar:
-                s = satir.strip()
-                if s.endswith(";"):
-                    s = s[:-1].strip()
+            satir_listesi = []
+            for satir in ham_satirlar[1:]:  # Başlık satırını atla
+                s = satir.strip().rstrip(";")
+                if not s:
+                    continue
                 if s.startswith('"') and s.endswith('"') and '""' in s:
                     s = s[1:-1].replace('""', '"')
-                duzeltilmis.append(s)
+                # Tırnak hatasından satır kaybetmemek için hücreleri doğrudan böl
+                hucreler = [h.strip().strip('"') for h in re.split(r',(?=(?:[^"]*"[^"]*")*[^"]*$)|;', s)]
+                if len(hucreler) <= 2:
+                    hucreler = [h.strip().strip('"') for h in s.split(",")]
+                satir_listesi.append(hucreler)
 
-            metin = "\n".join(duzeltilmis)
-            df = pd.read_csv(io.StringIO(metin), dtype=str, sep=",", on_bad_lines="skip")
-            if df.shape[1] <= 1:
-                df = pd.read_csv(io.StringIO(metin), dtype=str, sep=";", on_bad_lines="skip")
-            if df is not None and not df.empty:
-                return df
+            if satir_listesi:
+                maks_sutun = max(len(r) for r in satir_listesi)
+                doldurulmus = [r + [""] * (maks_sutun - len(r)) for r in satir_listesi]
+                return pd.DataFrame(doldurulmus)
         except Exception:
             continue
     return None
@@ -234,45 +236,48 @@ def csv_isle(ham_df, dosya_adi):
         konum_metin = ""
 
         for h in hucreler:
+            h_temiz = h.strip().strip('"')
+            if not h_temiz:
+                continue
+
             # 1. İlan linki
-            if not link and ("hepsiemlak.com/" in h.lower()):
-                m_url = re.search(r"(https?://[^\s\"',;]+)", h)
+            if not link and ("hepsiemlak.com/" in h_temiz.lower()):
+                m_url = re.search(r"(https?://[^\s\"',;]+)", h_temiz)
                 if m_url:
                     link = m_url.group(1)
                     continue
 
-            # 2. Fiyat (noktalı/virgüllü tam sayı veya TL ibareli)
-            if pd.isna(fiyat) and len(h) < 35:
-                m_fiyat = re.fullmatch(r"(\d{1,3}(?:[.,]\d{3})+|\d{4,9})\s*(?:TL|₺)?", h, re.IGNORECASE)
+            # 2. Fiyat ("2.750.000", "18.500 TL" vb.)
+            if pd.isna(fiyat) and len(h_temiz) < 35 and "/" not in h_temiz:
+                m_fiyat = re.fullmatch(r"(\d{1,3}(?:[.,]\d{3})+|\d{4,9})\s*(?:TL|₺)?", h_temiz, re.IGNORECASE)
                 if m_fiyat:
                     val = float(m_fiyat.group(1).replace(".", "").replace(",", ""))
                     if val >= 2000:
                         fiyat = val
                         continue
 
-            # 3. Metrekare
-            if pd.isna(m2) and len(h) < 20:
-                m_m2 = re.fullmatch(r"(\d{2,4})\s*(?:m²|m2)", h, re.IGNORECASE)
+            # 3. Metrekare ("145 m²", "135 m2")
+            if pd.isna(m2) and len(h_temiz) < 20:
+                m_m2 = re.fullmatch(r"(\d{2,4})\s*(?:m²|m2)", h_temiz, re.IGNORECASE)
                 if m_m2:
                     m2 = float(m_m2.group(1))
                     continue
 
-            # 4. Oda sayısı
-            if oda == "Belirtilmemiş" and len(h) < 20:
-                m_oda = re.fullmatch(r"([1-6]\s*\+\s*[0-2]|Stüdyo)", h, re.IGNORECASE)
+            # 4. Oda sayısı ("3 + 1", "2+1")
+            if oda == "Belirtilmemiş" and len(h_temiz) < 20:
+                m_oda = re.fullmatch(r"([1-6]\s*\+\s*[0-2]|Stüdyo)", h_temiz, re.IGNORECASE)
                 if m_oda:
                     oda = m_oda.group(1).replace(" ", "")
                     continue
 
             # 5. Bina yaşı
-            if yas == "-" and len(h) < 25 and ("yaşında" in h.lower() or "sıfır" in h.lower()):
-                yas = h
+            if yas == "-" and len(h_temiz) < 25 and ("yaşında" in h_temiz.lower() or "sıfır" in h_temiz.lower()):
+                yas = h_temiz
                 continue
 
-            # 6. Konum metni ("Ankara / Çankaya / ..." formatı)
-            if not konum_metin and "/" in h and len(h) < 60 and not h.startswith("http") and not re.search(r"\d{2}/\d{2}/\d{4}", h):
-                konum_metin = h
-
+            # 6. Konum metni
+            if not konum_metin and "/" in h_temiz and len(h_temiz) < 60 and not h_temiz.startswith("http") and not re.search(r"\d{2}/\d{2}/\d{4}", h_temiz):
+                konum_metin = h_temiz
         # Konum ve türü belirle (önce URL'den, yoksa konum metninden)
         il, ilce, mahalle, tur = sehir_yedek, "Merkez", "Diğer", varsayilan_tur
         if link:
