@@ -154,52 +154,37 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # ---------------------------------------------------------
-# 3. AKILLI VERİ OKUMA, TEMİZLEME VE TEKİLLEŞTİRME MOTORU
+# 3. SATIR BAZLI AKILLI AYRIŞTIRMA VE TEKİLLEŞTİRME MOTORU
 # ---------------------------------------------------------
-def fiyat_ayikla(val):
-    if pd.isna(val):
-        return np.nan
-    s = str(val).strip()
-    # "2.750.000", "2,750,000", "18.500 TL" gibi formatları doğrudan yakala
-    eslesme = re.search(r"(\d{1,3}(?:[.,]\d{3})+|\d{4,10})", s)
-    if eslesme:
-        temiz = eslesme.group(1).replace(".", "").replace(",", "")
-        try:
-            return float(temiz)
-        except Exception:
-            return np.nan
-    return np.nan
+TR_SLUGS = {
+    "karaman": "Karaman", "merkez": "Merkez", "morcali": "Morcalı",
+    "celtek": "Çeltek", "seyh-samil": "Şeyh Şamil", "hacicelal": "Hacıcelal",
+    "tahsin-unal": "Tahsin Ünal", "valide-sultan": "Valide Sultan",
+    "yenisehir": "Yenişehir", "yunus-emre": "Yunus Emre", "pirireis": "Piri Reis",
+    "gevhertat": "Gevher Hatun", "gevher-hatun": "Gevher Hatun",
+    "imaret": "İmaret", "urgan": "Urgan", "hamidiye": "Hamidiye",
+    "ankara": "Ankara", "cankaya": "Çankaya", "kecioren": "Keçiören",
+    "yenimahalle": "Yenimahalle", "mamak": "Mamak", "etimesgut": "Etimesgut",
+    "sincan": "Sincan", "golbasi": "Gölbaşı", "altindag": "Altındağ",
+    "konya": "Konya", "selcuklu": "Selçuklu", "meram": "Meram", "karatay": "Karatay"
+}
 
-def m2_ayikla(val):
-    if pd.isna(val):
-        return np.nan
-    s = str(val).strip()
-    eslesme = re.search(r"\b(\d{2,4})\s*(?:m²|m2)?\b", s, re.IGNORECASE)
-    if eslesme:
-        try:
-            return float(eslesme.group(1))
-        except Exception:
-            return np.nan
-    return np.nan
+def slug_guzellestir(slug):
+    s = slug.strip().lower()
+    if s in TR_SLUGS:
+        return TR_SLUGS[s]
+    return " ".join(TR_SLUGS.get(p, p.capitalize()) for p in s.split("-"))
 
-def konum_ayristir(metin):
-    if pd.isna(metin):
-        return ("Bilinmiyor", "Merkez", "Diğer")
-    parcalar = [p.strip() for p in re.split(r"[-/,|\n]", str(metin)) if p.strip()]
-    il = parcalar[0].title() if len(parcalar) >= 1 else "Bilinmiyor"
-    ilce = parcalar[1].title() if len(parcalar) >= 2 else "Merkez"
-    mahalle = parcalar[2].title() if len(parcalar) >= 3 else "Diğer"
-    return (il, ilce, mahalle)
-
-def linkten_konum_cikar(link):
+def linkten_bilgi_cikar(link):
     # Örn: https://www.hepsiemlak.com/karaman-merkez-morcali-satilik/...
-    m = re.search(r"hepsiemlak\.com/([a-z0-9-]+?)-(?:satilik|kiralik)", str(link).lower())
+    m = re.search(r"hepsiemlak\.com/([a-z0-9-]+?)-(satilik|kiralik)", str(link).lower())
     if m:
-        parcalar = m.group(1).split("-")
-        if len(parcalar) >= 3:
-            return (parcalar[0].title(), parcalar[1].title(), " ".join(parcalar[2:]).title())
-        elif len(parcalar) == 2:
-            return (parcalar[0].title(), parcalar[1].title(), "Diğer")
+        bolge = m.group(1).split("-")
+        tur = "Kiralık" if m.group(2) == "kiralik" else "Satılık"
+        il = slug_guzellestir(bolge[0]) if len(bolge) >= 1 else "Bilinmiyor"
+        ilce = slug_guzellestir(bolge[1]) if len(bolge) >= 2 else "Merkez"
+        mahalle = slug_guzellestir("-".join(bolge[2:])) if len(bolge) >= 3 else "Diğer"
+        return il, ilce, mahalle, tur
     return None
 
 def akilli_csv_oku(dosya_yolu):
@@ -223,87 +208,108 @@ def akilli_csv_oku(dosya_yolu):
             df = pd.read_csv(io.StringIO(metin), dtype=str, sep=",", on_bad_lines="skip")
             if df.shape[1] <= 1:
                 df = pd.read_csv(io.StringIO(metin), dtype=str, sep=";", on_bad_lines="skip")
-            if df is not None and not df.empty and df.shape[1] > 1:
+            if df is not None and not df.empty:
                 return df
         except Exception:
             continue
     return None
 
 def csv_isle(ham_df, dosya_adi):
-    df = ham_df.copy()
     dosya_kucuk = dosya_adi.lower()
     varsayilan_tur = "Kiralık" if "kiralik" in dosya_kucuk else "Satılık"
-
-    # 1. Doğrudan Hepsiemlak scraper sütun isimlerini kontrol et
-    fiyat_col = next((c for c in df.columns if "price" in c.lower()), None)
-    link_col = next((c for c in df.columns if "media-link" in c.lower() or "href" in c.lower()), None)
-    konum_col = next((c for c in df.columns if "location" in c.lower()), None)
-
-    m2_col, oda_col, yas_col = None, None, None
-    for col in df.columns:
-        ornek = " ".join(df[col].dropna().astype(str).head(15).tolist()).lower()
-        if not m2_col and ("m²" in ornek or "m2" in ornek) and df[col].dropna().astype(str).str.len().mean() < 20:
-            m2_col = col
-        elif not oda_col and re.search(r"\b[1-6]\s*\+\s*[0-2]\b", ornek) and df[col].dropna().astype(str).str.len().mean() < 20:
-            oda_col = col
-        elif not yas_col and ("yaşında" in ornek or "sıfır" in ornek) and df[col].dropna().astype(str).str.len().mean() < 25:
-            yas_col = col
-
-    # 2. İsimle bulunamadıysa içerikten yedek eşleştirme yap
-    for col in df.columns:
-        seri = df[col].dropna().astype(str)
-        if seri.empty:
-            continue
-        ornek = " ".join(seri.head(15).tolist()).lower()
-        if not link_col and ("hepsiemlak.com" in ornek or "http" in ornek):
-            link_col = col
-        elif not fiyat_col and ("tl" in ornek or "₺" in ornek) and seri.str.len().mean() < 30:
-            fiyat_col = col
-        elif not konum_col and ("karaman" in ornek or "konya" in ornek or "ankara" in ornek) and seri.str.len().mean() < 50:
-            konum_col = col
-
-    sonuc = pd.DataFrame()
-    sonuc["fiyat"] = df[fiyat_col].apply(fiyat_ayikla) if fiyat_col else np.nan
-    sonuc["m2"] = df[m2_col].apply(m2_ayikla) if m2_col else np.nan
-    sonuc["oda"] = df[oda_col].astype(str).str.extract(r"(\d\s*\+\s*\d|Stüdyo)", expand=False).str.replace(" ", "").fillna("Belirtilmemiş") if oda_col else "Belirtilmemiş"
-    sonuc["bina_yasi"] = df[yas_col].fillna("-").astype(str).str.strip() if yas_col else "-"
-    sonuc["ilan_linki"] = df[link_col].fillna("").astype(str).str.strip() if link_col else ""
-
-    # Konumu önce konum sütunundan, eksikse ilan linkinden veya dosya adından çıkar
-    iller, ilceler, mahalleler = [], [], []
     sehir_yedek = "Karaman" if "karaman" in dosya_kucuk else ("Konya" if "konya" in dosya_kucuk else ("Ankara" if "ankara" in dosya_kucuk else "Bilinmiyor"))
 
-    for idx in df.index:
-        k_val = df.at[idx, konum_col] if konum_col else np.nan
-        l_val = sonuc.at[idx, "ilan_linki"]
-        il, ilce, mah = konum_ayristir(k_val)
-        if il == "Bilinmiyor" and l_val:
-            link_konum = linkten_konum_cikar(l_val)
-            if link_konum:
-                il, ilce, mah = link_konum
-        if il == "Bilinmiyor":
-            il = sehir_yedek
-        iller.append(il)
-        ilceler.append(ilce)
-        mahalleler.append(mah)
+    kayitlar = []
+    # Sütun kayması olsa bile her satırın tüm hücrelerini tarayarak doğru değerleri yakala
+    for _, row in ham_df.iterrows():
+        hucreler = [str(v).strip() for v in row.values if pd.notna(v) and str(v).strip() and str(v).strip().lower() != "nan"]
+        if not hucreler:
+            continue
 
-    sonuc["il"] = iller
-    sonuc["ilce"] = ilceler
-    sonuc["mahalle"] = mahalleler
+        link = ""
+        fiyat = np.nan
+        m2 = np.nan
+        oda = "Belirtilmemiş"
+        yas = "-"
+        konum_metin = ""
 
-    sonuc["tur"] = varsayilan_tur
-    sonuc.loc[(sonuc["fiyat"] > 0) & (sonuc["fiyat"] < 150000), "tur"] = "Kiralık"
-    sonuc.loc[sonuc["fiyat"] >= 150000, "tur"] = "Satılık"
+        for h in hucreler:
+            # 1. İlan linki
+            if not link and ("hepsiemlak.com/" in h.lower()):
+                m_url = re.search(r"(https?://[^\s\"',;]+)", h)
+                if m_url:
+                    link = m_url.group(1)
+                    continue
 
-    # Temel ölçü ve mantıklı piyasa aralığı filtresi
+            # 2. Fiyat (noktalı/virgüllü tam sayı veya TL ibareli)
+            if pd.isna(fiyat) and len(h) < 35:
+                m_fiyat = re.fullmatch(r"(\d{1,3}(?:[.,]\d{3})+|\d{4,9})\s*(?:TL|₺)?", h, re.IGNORECASE)
+                if m_fiyat:
+                    val = float(m_fiyat.group(1).replace(".", "").replace(",", ""))
+                    if val >= 2000:
+                        fiyat = val
+                        continue
+
+            # 3. Metrekare
+            if pd.isna(m2) and len(h) < 20:
+                m_m2 = re.fullmatch(r"(\d{2,4})\s*(?:m²|m2)", h, re.IGNORECASE)
+                if m_m2:
+                    m2 = float(m_m2.group(1))
+                    continue
+
+            # 4. Oda sayısı
+            if oda == "Belirtilmemiş" and len(h) < 20:
+                m_oda = re.fullmatch(r"([1-6]\s*\+\s*[0-2]|Stüdyo)", h, re.IGNORECASE)
+                if m_oda:
+                    oda = m_oda.group(1).replace(" ", "")
+                    continue
+
+            # 5. Bina yaşı
+            if yas == "-" and len(h) < 25 and ("yaşında" in h.lower() or "sıfır" in h.lower()):
+                yas = h
+                continue
+
+            # 6. Konum metni ("Ankara / Çankaya / ..." formatı)
+            if not konum_metin and "/" in h and len(h) < 60 and not h.startswith("http") and not re.search(r"\d{2}/\d{2}/\d{4}", h):
+                konum_metin = h
+
+        # Konum ve türü belirle (önce URL'den, yoksa konum metninden)
+        il, ilce, mahalle, tur = sehir_yedek, "Merkez", "Diğer", varsayilan_tur
+        if link:
+            url_bilgi = linkten_bilgi_cikar(link)
+            if url_bilgi:
+                il, ilce, mahalle, tur = url_bilgi
+        elif konum_metin:
+            parcalar = [p.strip().title() for p in konum_metin.split("/") if p.strip()]
+            if len(parcalar) >= 1 and not parcalar[0].lower().startswith("http"):
+                il = parcalar[0]
+            if len(parcalar) >= 2:
+                ilce = parcalar[1]
+            if len(parcalar) >= 3:
+                mahalle = parcalar[2]
+
+        if pd.notna(fiyat):
+            if fiyat < 150000:
+                tur = "Kiralık"
+            elif fiyat >= 150000:
+                tur = "Satılık"
+
+        kayitlar.append({
+            "il": il, "ilce": ilce, "mahalle": mahalle,
+            "tur": tur, "fiyat": fiyat, "m2": m2,
+            "oda": oda, "bina_yasi": yas, "ilan_linki": link
+        })
+
+    if not kayitlar:
+        return pd.DataFrame()
+
+    sonuc = pd.DataFrame(kayitlar)
     sonuc = sonuc[(sonuc["fiyat"] >= 2000) & (sonuc["fiyat"] <= 250_000_000) & (sonuc["m2"] >= 25) & (sonuc["m2"] <= 1000)].copy()
     sonuc["birim_fiyat"] = sonuc["fiyat"] / sonuc["m2"]
 
     satilik_gecerli = (sonuc["tur"] == "Satılık") & (sonuc["birim_fiyat"].between(2000, 500000))
     kiralik_gecerli = (sonuc["tur"] == "Kiralık") & (sonuc["birim_fiyat"].between(20, 3000))
-    sonuc = sonuc[satilik_gecerli | kiralik_gecerli].copy()
-
-    return sonuc
+    return sonuc[satilik_gecerli | kiralik_gecerli].copy()
 
 def yerel_verileri_yukle():
     dosyalar = glob.glob("*.csv")
@@ -314,7 +320,9 @@ def yerel_verileri_yukle():
         ham = akilli_csv_oku(dosya)
         if ham is not None and not ham.empty:
             try:
-                tum_listeler.append(csv_isle(ham, dosya))
+                islenmis = csv_isle(ham, dosya)
+                if not islenmis.empty:
+                    tum_listeler.append(islenmis)
             except Exception:
                 continue
 
@@ -491,6 +499,7 @@ if maks_butce > 0:
     satilik_df = satilik_df[satilik_df["fiyat"] <= maks_butce]
 
 medyan_satilik_m2 = satilik_df["birim_fiyat"].median() if not satilik_df.empty else 0
+medyan_aylik_kira = kiralik_df["birim_fiyat"].median() if not kiralik_df.empty else 0
 medyan_aylik_kira = kiralik_df["fiyat"].median() if not kiralik_df.empty else 0
 medyan_kiralik_m2 = kiralik_df["birim_fiyat"].median() if not kiralik_df.empty else 0
 
