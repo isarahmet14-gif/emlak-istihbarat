@@ -1,3 +1,4 @@
+import io
 import os
 import re
 import glob
@@ -153,18 +154,16 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # ---------------------------------------------------------
-# 3. VERİ OKUMA, TEMİZLEME VE TEKİLLEŞTİRME MOTORU
+# 3. AKILLI VERİ OKUMA, TEMİZLEME VE TEKİLLEŞTİRME MOTORU
 # ---------------------------------------------------------
 def fiyat_ayikla(val):
     if pd.isna(val):
         return np.nan
     s = str(val)
-    # Sadece TL veya ₺ ibaresinin hemen önündeki sayıyı yakala
     eslesme = re.search(r"(\d{1,3}(?:[.,]\d{3})+|\d+)\s*(?:TL|₺)", s, re.IGNORECASE)
     if eslesme:
         temiz = eslesme.group(1).replace(".", "").replace(",", "")
         return float(temiz)
-    # Eğer sütun sadece sayıdan oluşuyorsa
     sadece_sayi = re.fullmatch(r"\s*(\d{1,3}(?:[.,]\d{3})+|\d+)\s*", s)
     if sadece_sayi:
         return float(sadece_sayi.group(1).replace(".", "").replace(",", ""))
@@ -174,7 +173,6 @@ def m2_ayikla(val):
     if pd.isna(val):
         return np.nan
     s = str(val)
-    # Sadece m² veya m2 ibaresinin hemen önündeki 2-3 basamaklı sayıyı yakala
     eslesme = re.search(r"\b(\d{2,4})\s*(?:m²|m2)\b", s, re.IGNORECASE)
     if eslesme:
         return float(eslesme.group(1))
@@ -192,6 +190,34 @@ def konum_ayristir(metin):
     mahalle = parcalar[2].title() if len(parcalar) >= 3 else "Diğer"
     return (il, ilce, mahalle)
 
+def akilli_csv_oku(dosya_yolu):
+    for enc in ["utf-8", "utf-8-sig", "cp1254", "latin1"]:
+        try:
+            with open(dosya_yolu, "r", encoding=enc, errors="replace") as f:
+                ham_satirlar = f.read().splitlines()
+            if not ham_satirlar:
+                continue
+
+            # Türkçe Excel'in satır başına-sonuna eklediği tırnak ve ";" bozulmasını onar
+            duzeltilmis = []
+            for satir in ham_satirlar:
+                s = satir.strip()
+                if s.endswith(";"):
+                    s = s[:-1].strip()
+                if s.startswith('"') and s.endswith('"') and '""' in s:
+                    s = s[1:-1].replace('""', '"')
+                duzeltilmis.append(s)
+
+            metin = "\n".join(duzeltilmis)
+            df = pd.read_csv(io.StringIO(metin), dtype=str, sep=",", on_bad_lines="skip")
+            if df.shape[1] <= 1:
+                df = pd.read_csv(io.StringIO(metin), dtype=str, sep=";", on_bad_lines="skip")
+            if df is not None and not df.empty and df.shape[1] > 1:
+                return df
+        except Exception:
+            continue
+    return None
+
 def csv_isle(ham_df, dosya_adi):
     df = ham_df.copy()
     dosya_kucuk = dosya_adi.lower()
@@ -199,7 +225,7 @@ def csv_isle(ham_df, dosya_adi):
 
     fiyat_col, m2_col, oda_col, yas_col, konum_col, link_col = None, None, None, None, None, None
 
-    # Önce kısa ve temiz sütunları tercih et (tüm kart metnini içeren dev sütunları atla)
+    # Önce kısa ve temiz sütunları tercih et
     for col in df.columns:
         seri = df[col].dropna().astype(str)
         if seri.empty:
@@ -215,18 +241,18 @@ def csv_isle(ham_df, dosya_adi):
                 fiyat_col = col
             elif not m2_col and ("m²" in ornek or "m2" in ornek or "brüt" in ornek):
                 m2_col = col
-            elif not oda_col and re.search(r"\b[1-6]\+[0-2]\b", ornek):
+            elif not oda_col and re.search(r"\b[1-6]\s*\+\s*[0-2]\b", ornek):
                 oda_col = col
             elif not yas_col and ("yaşında" in ornek or "sıfır" in ornek or "bina" in ornek):
                 yas_col = col
-            elif not konum_col and ("mah" in ornek or "karaman" in ornek or "konya" in ornek or "ankara" in ornek or "ilçe" in col_l or "konum" in col_l):
+            elif not konum_col and ("mah" in ornek or "karaman" in ornek or "konya" in ornek or "ankara" in ornek or "ilçe" in col_l or "konum" in col_l or "location" in col_l):
                 konum_col = col
 
     # Eğer kısa sütunlarda fiyat veya m2 bulunamadıysa genel sütunlardan ayıkla
     if not fiyat_col:
         for col in df.columns:
             ornek = " ".join(df[col].dropna().astype(str).head(10).tolist()).lower()
-            if "tl" in ornek or "₺" in ornek:
+            if "tl" in ornek or "₺" in ornek or "price" in col.lower():
                 fiyat_col = col
                 break
     if not m2_col:
@@ -239,7 +265,7 @@ def csv_isle(ham_df, dosya_adi):
     sonuc = pd.DataFrame()
     sonuc["fiyat"] = df[fiyat_col].apply(fiyat_ayikla) if fiyat_col else np.nan
     sonuc["m2"] = df[m2_col].apply(m2_ayikla) if m2_col else np.nan
-    sonuc["oda"] = df[oda_col].astype(str).str.extract(r"(\d\+\d|Stüdyo)", expand=False).fillna("Belirtilmemiş") if oda_col else "Belirtilmemiş"
+    sonuc["oda"] = df[oda_col].astype(str).str.extract(r"(\d\s*\+\s*\d|Stüdyo)", expand=False).str.replace(" ", "").fillna("Belirtilmemiş") if oda_col else "Belirtilmemiş"
     sonuc["bina_yasi"] = df[yas_col].fillna("-").astype(str).str.strip() if yas_col else "-"
     sonuc["ilan_linki"] = df[link_col].fillna("").astype(str).str.strip() if link_col else ""
 
@@ -272,40 +298,9 @@ def csv_isle(ham_df, dosya_adi):
 
     return sonuc
 
-import io
-
-def akilli_csv_oku(dosya_yolu):
-    for enc in ["utf-8", "utf-8-sig", "cp1254", "latin1"]:
-        try:
-            with open(dosya_yolu, "r", encoding=enc, errors="replace") as f:
-                ham_satirlar = f.read().splitlines()
-            if not ham_satirlar:
-                continue
-
-            # Türkçe Excel'in satır başına-sonuna eklediği tırnak ve ";" bozulmasını onar
-            duzeltilmis = []
-            for satir in ham_satirlar:
-                s = satir.strip()
-                if s.endswith(";"):
-                    s = s[:-1].strip()
-                if s.startswith('"') and s.endswith('"') and '""' in s:
-                    s = s[1:-1].replace('""', '"')
-                duzeltilmis.append(s)
-
-            metin = "\n".join(duzeltilmis)
-            # Önce doğrudan virgül ayracıyla dene (Hepsiemlak standart formatı)
-            df = pd.read_csv(io.StringIO(metin), dtype=str, sep=",", on_bad_lines="skip")
-            if df.shape[1] <= 1:
-                df = pd.read_csv(io.StringIO(metin), dtype=str, sep=";", on_bad_lines="skip")
-            if df is not None and not df.empty and df.shape[1] > 1:
-                return df
-        except Exception:
-            continue
-    return None
-
 def yerel_verileri_yukle():
     dosyalar = glob.glob("*.csv")
-    # _test veya _yeni içeren dosyalar ve en son tarihli dosyalar en sona gelsin (keep="last" kazansın)
+    # Test/yeni dosyalar ve en güncel dosyalar en sona gelsin (keep="last" kazansın)
     dosyalar.sort(key=lambda x: (1 if ("test" in x.lower() or "yeni" in x.lower()) else 0, os.path.getmtime(x), x))
 
     tum_listeler = []
@@ -338,7 +333,6 @@ def yerel_verileri_yukle():
                 axis=1
             )
         if not linksiz.empty:
-            # Excel kaydında URL sütunu kaymış olsa bile aynı ilçe+mahalle+oda+m² eşleşmesini yakala
             ilk_fiyatlar_ls = linksiz.groupby(["il", "ilce", "mahalle", "oda", "m2"])["fiyat"].first()
             linksiz["eski_fiyat"] = linksiz.set_index(["il", "ilce", "mahalle", "oda", "m2"]).index.map(ilk_fiyatlar_ls)
             linksiz = linksiz.drop_duplicates(subset=["il", "ilce", "mahalle", "oda", "m2"], keep="last")
@@ -649,6 +643,6 @@ elif sekme == "Getiri Hesaplayıcı":
     m2.metric("Geri Dönüş Süresi", f"{amortisman_yil:.1f} Yıl")
     m3.metric("Yıllık Brüt Kira Getirisi", f"%{yillik_getiri:.2f}")
 
-# Alt bilgi çubuğu ("Manage app" butonuyla çakışmayacak şekilde hizalı)
+# Alt bilgi çubuğu
 guncelleme_zamani = datetime.now().strftime("%d.%m.%Y %H:%M")
 st.markdown(f'<div class="subtle-footer">Veri Güncelleme: {guncelleme_zamani}</div>', unsafe_allow_html=True)
