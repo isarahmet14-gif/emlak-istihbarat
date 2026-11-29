@@ -553,13 +553,23 @@ sekme = st.radio(
 st.markdown("---")
 
 if sekme == "Satılık Fırsatlar":
-    st.subheader(f"{secili_il} Medyanının Altında Fiyatlanan Satılık Konutlar")
+    st.subheader(f"{secili_il} Satılık Konut Analizi")
     if satilik_df.empty or medyan_satilik_m2 <= 0:
         st.info("Seçili kriterlerde satılık ilan bulunamadı.")
     else:
         satilik_df["Sapma (%)"] = ((satilik_df["birim_fiyat"] - medyan_satilik_m2) / medyan_satilik_m2) * 100
-        firsat_satilik = satilik_df[satilik_df["Sapma (%)"] <= 0].sort_values("Sapma (%)")
-        gosterilecek = firsat_satilik if not firsat_satilik.empty else satilik_df.sort_values("Sapma (%)")
+        
+        gorunum_modu = st.radio(
+            "Listeleme Kapsamı",
+            ["Sadece Medyan Altı Fırsatlar", f"Tüm Satılık İlanlar ({len(satilik_df)} İlan)"],
+            horizontal=True,
+            key="satilik_kapsam"
+        )
+        
+        if gorunum_modu == "Sadece Medyan Altı Fırsatlar":
+            gosterilecek = satilik_df[satilik_df["Sapma (%)"] <= 0].sort_values("Sapma (%)")
+        else:
+            gosterilecek = satilik_df.sort_values("Sapma (%)")
 
         tablo = pd.DataFrame({
             "İlçe": gosterilecek["ilce"],
@@ -575,22 +585,36 @@ if sekme == "Satılık Fırsatlar":
         })
 
         if st.session_state["abone_giris"]:
+            st.caption(f"Toplam **{len(tablo)}** ilan listeleniyor.")
             st.dataframe(
                 tablo,
                 use_container_width=True,
                 hide_index=True,
+                height=520,
                 column_config={"İlan Bağlantısı": st.column_config.LinkColumn("İlan Bağlantısı", display_text="İlanı Görüntüle")}
             )
         else:
             st.dataframe(tablo.head(10), use_container_width=True, hide_index=True)
-
+            if len(tablo) > 10:
+                st.info(f"Önizleme modunda ilk 10 ilan gösterilmektedir. Kalan {len(tablo) - 10} ilanı ve doğrudan ilan bağlantılarını görmek için sol menüden abone şifresiyle giriş yapınız.")
 elif sekme == "Kiralık Fırsatlar":
-    st.subheader(f"{secili_il} Medyanının Altında Fiyatlanan Kiralık Konutlar")
+    st.subheader(f"{secili_il} Kiralık Konut Analizi")
     if kiralik_df.empty or medyan_kiralik_m2 <= 0:
         st.info("Seçili kriterlerde kiralık ilan bulunamadı.")
     else:
         kiralik_df["Sapma (%)"] = ((kiralik_df["birim_fiyat"] - medyan_kiralik_m2) / medyan_kiralik_m2) * 100
-        gosterilecek = kiralik_df.sort_values("Sapma (%)")
+        
+        gorunum_modu_k = st.radio(
+            "Listeleme Kapsamı",
+            ["Sadece Medyan Altı Fırsatlar", f"Tüm Kiralık İlanlar ({len(kiralik_df)} İlan)"],
+            horizontal=True,
+            key="kiralik_kapsam"
+        )
+        
+        if gorunum_modu_k == "Sadece Medyan Altı Fırsatlar":
+            gosterilecek = kiralik_df[kiralik_df["Sapma (%)"] <= 0].sort_values("Sapma (%)")
+        else:
+            gosterilecek = kiralik_df.sort_values("Sapma (%)")
 
         tablo = pd.DataFrame({
             "İlçe": gosterilecek["ilce"],
@@ -605,14 +629,18 @@ elif sekme == "Kiralık Fırsatlar":
         })
 
         if st.session_state["abone_giris"]:
+            st.caption(f"Toplam **{len(tablo)}** ilan listeleniyor.")
             st.dataframe(
                 tablo,
                 use_container_width=True,
                 hide_index=True,
+                height=520,
                 column_config={"İlan Bağlantısı": st.column_config.LinkColumn("İlan Bağlantısı", display_text="İlanı Görüntüle")}
             )
         else:
             st.dataframe(tablo.head(10), use_container_width=True, hide_index=True)
+            if len(tablo) > 10:
+                st.info(f"Önizleme modunda ilk 10 ilan gösterilmektedir. Kalan {len(tablo) - 10} ilanı ve doğrudan ilan bağlantılarını görmek için sol menüden abone şifresiyle giriş yapınız.")
 
 elif sekme == "Amortisman & Getiri":
     st.subheader("Mahalle Bazlı Geri Dönüş (Amortisman) Süreleri")
