@@ -420,7 +420,7 @@ def bulten_metni_olustur(df_tum):
     satirlar.append(
         "Tüm mahallelerin güncel satılık/kiralık dağılımlarını, bütçe filtrelerini ve etkileşimli amortisman hesaplayıcısını "
         "incelemek için canlı veri panomuzu ziyaret edebilirsiniz:\n"
-        "👉 **Canlı Veri Panosu:** https://emlak-endeksi.streamlit.app"
+        "👉 **Canlı Veri Panosu:** https://emlak-ara.streamlit.app"
     )
     satirlar.append("")
     satirlar.append(

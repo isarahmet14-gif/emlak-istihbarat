@@ -45,6 +45,6 @@ Karaman Merkez satılık medyanı olan **31.005 TL/m²** seviyesinin en çok alt
 Medyan altı fiyatlanan ilanlar ilk bakışta cazip görünse de, satın alma öncesi mutlaka binanın yaşı, kat durumu, ısınma tipi ve tapu/iskân detayları yerinde teyit edilmelidir. Özellikle amortisman süresi **15 yılın altında** kalan mahalleler nakit akışı odaklı yatırımcılar için öne çıkmaktadır.
 
 Tüm mahallelerin güncel satılık/kiralık dağılımlarını, bütçe filtrelerini ve etkileşimli amortisman hesaplayıcısını incelemek için canlı veri panomuzu ziyaret edebilirsiniz:
-👉 **Canlı Veri Panosu:** https://emlak-endeksi.streamlit.app
+👉 **Canlı Veri Panosu:** https://emlak-ara.streamlit.app
 
 > **Ücretli Abone Notu:** Ücretsiz önizleme modunda sınırlı filtreleme hakkı sunulmaktadır. Tüm ilçelere, mahalle detaylarına ve doğrudan ilan bağlantılarına sınırsız erişim için haftalık bülteninizin alt kısmında paylaşılan **Abone Erişim Şifresi** ile panoya giriş yapabilirsiniz. Henüz abone değilseniz bültene abone olarak her hafta güncel verilere ve tam erişim şifresine anında ulaşabilirsiniz.
