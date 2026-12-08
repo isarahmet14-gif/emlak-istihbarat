@@ -7,10 +7,19 @@ echo   Emlak Bulten - Haftalik Veri Guncelleme
 echo ==================================================
 echo.
 
-echo [1/4] Hepsiemlak verileri cekiliyor...
+echo [1/5] Hepsiemlak verileri cekiliyor...
 python veri_cek.py
 if %errorlevel% neq 0 (
     echo [HATA] veri_cek.py calistirilirken bir sorun olustu.
+    pause
+    exit /b %errorlevel%
+)
+
+echo.
+echo [2/5] Haftalik Substack bulteni olusturuluyor...
+python bulten_olustur.py
+if %errorlevel% neq 0 (
+    echo [HATA] bulten_olustur.py calistirilirken bir sorun olustu.
     pause
     exit /b %errorlevel%
 )
@@ -29,17 +38,17 @@ if not exist ".git" (
 )
 
 echo.
-echo [2/4] Guncel CSV dosyalari ekleniyor...
-git add karaman_satilik_oto.csv karaman_kiralik_oto.csv
+echo [3/5] Guncel CSV ve bulten dosyalari ekleniyor...
+git add karaman_satilik_oto.csv karaman_kiralik_oto.csv haftalik_bulten.md
 
-echo [3/4] Commit olusturuluyor...
+echo [4/5] Commit olusturuluyor...
 for /f "tokens=1-3 delims=." %%a in ("%date%") do set TARIH=%%c-%%b-%%a
-git commit -m "Haftalik Karaman otomatik veri guncellemesi (%TARIH%)"
+git commit -m "Haftalik Karaman otomatik veri ve bulten guncellemesi (%TARIH%)"
 if %errorlevel% neq 0 (
     echo [BILGI] Degisiklik yok veya commit olusturulamadi.
 )
 
-echo [4/4] GitHub deposuna gonderiliyor...
+echo [5/5] GitHub deposuna gonderiliyor...
 git push origin main
 if %errorlevel% neq 0 (
     echo [HATA] git push basarisiz oldu. GitHub giris/yetki ayarlarinizi kontrol edin.
