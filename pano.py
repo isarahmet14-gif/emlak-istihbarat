@@ -1,7 +1,9 @@
 import glob
+import json
 import os
 import re
-from datetime import datetime
+import urllib.request
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pandas as pd
@@ -26,6 +28,62 @@ def gizli_ayar_oku(anahtar, varsayilan):
 
 ABONE_SIFRESI = gizli_ayar_oku("ABONE_SIFRESI", "emlak2026")
 ADMIN_SIFRESI = gizli_ayar_oku("ADMIN_SIFRESI", "admin2026")
+TELEGRAM_BOT_TOKEN = gizli_ayar_oku("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_CHAT_ID = gizli_ayar_oku("TELEGRAM_CHAT_ID", "")
+
+OFIS_SIFRELERI = {
+    ABONE_SIFRESI: "Genel Abone (emlak2026)",
+    "emin2026": "Emin Emlak",
+    "deniz2026": "Deniz Emlak",
+    "karademir2026": "Karademir Emlak",
+    "efe2026": "Efe Emlak",
+    "doruk2026": "Doruk Gayrimenkul",
+    "unal2026": "Ünal Yapı Emlak",
+    "ugur2026": "Uğur Emlak",
+}
+
+REF_ISIMLERI = {
+    "emin": "Emin Emlak",
+    "deniz": "Deniz Emlak",
+    "karademir": "Karademir Emlak",
+    "efe": "Efe Emlak",
+    "doruk": "Doruk Gayrimenkul",
+    "unal": "Ünal Yapı Emlak",
+    "ugur": "Uğur Emlak",
+}
+
+
+@st.cache_resource
+def ziyaret_kayit_deposu():
+    return []
+
+
+def tr_simdi():
+    return datetime.now(timezone(timedelta(hours=3))).strftime("%d.%m.%Y %H:%M:%S")
+
+
+def telegram_bildir(mesaj):
+    """Telegram Bot API üzerinden ücretsiz anlık bildirim gönderir."""
+    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
+        return
+    try:
+        url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+        veri = json.dumps({"chat_id": str(TELEGRAM_CHAT_ID), "text": mesaj}).encode("utf-8")
+        istek = urllib.request.Request(url, data=veri, headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(istek, timeout=3)
+    except Exception:
+        pass
+
+
+def ziyaret_kaydet(kimlik, eylem, bildirim_gonder=True):
+    """Ziyareti sunucu belleğine ekler ve istenirse Telegram bildirimi atar."""
+    zaman = tr_simdi()
+    depo = ziyaret_kayit_deposu()
+    depo.insert(0, {"Zaman (TSİ)": zaman, "Ofis / Ziyaretçi": kimlik, "İşlem": eylem})
+    if len(depo) > 100:
+        del depo[100:]
+    if bildirim_gonder:
+        telegram_bildir(f"📊 Emlak Endeksi\n👤 {kimlik}\n📌 {eylem}\n🕒 {zaman}")
 
 NOT_DOSYASI = "not.txt"
 VARSAYILAN_NOT = (
@@ -54,8 +112,24 @@ if "filtre_sayaci" not in st.session_state:
     st.session_state["filtre_sayaci"] = 0
 if "son_filtre_imzasi" not in st.session_state:
     st.session_state["son_filtre_imzasi"] = None
+if "son_sekme" not in st.session_state:
+    st.session_state["son_sekme"] = None
 if "piyasa_notu" not in st.session_state:
     st.session_state["piyasa_notu"] = piyasa_notunu_oku()
+if "ofis_adi" not in st.session_state:
+    ref_param = str(st.query_params.get("ref", "")).strip().lower()
+    if ref_param:
+        st.session_state["ofis_adi"] = REF_ISIMLERI.get(ref_param, ref_param.title())
+    else:
+        st.session_state["ofis_adi"] = "Misafir Ziyaretçi"
+if "ref_bildirildi" not in st.session_state:
+    st.session_state["ref_bildirildi"] = False
+
+if not st.session_state["ref_bildirildi"]:
+    ref_param = str(st.query_params.get("ref", "")).strip()
+    if ref_param:
+        st.session_state["ref_bildirildi"] = True
+        ziyaret_kaydet(st.session_state["ofis_adi"], f"Özel link (?ref={ref_param}) ile siteyi açtı")
 
 # ---------------------------------------------------------
 # 2. TASTE-SKILL SWISS-EDİTORYAL MİMARİ TASARIM SİSTEMİ
@@ -785,10 +859,16 @@ with st.sidebar:
             if girilen_sifre == ADMIN_SIFRESI:
                 st.session_state["abone_giris"] = True
                 st.session_state["admin_giris"] = True
+                st.session_state["ofis_adi"] = "Yönetici"
                 st.rerun()
-            elif girilen_sifre == ABONE_SIFRESI:
+            elif girilen_sifre in OFIS_SIFRELERI:
                 st.session_state["abone_giris"] = True
                 st.session_state["admin_giris"] = False
+                ofis_etiketi = OFIS_SIFRELERI[girilen_sifre]
+                if st.session_state["ofis_adi"] != "Misafir Ziyaretçi" and girilen_sifre == ABONE_SIFRESI:
+                    ofis_etiketi = f"{st.session_state['ofis_adi']} ({ABONE_SIFRESI})"
+                st.session_state["ofis_adi"] = ofis_etiketi
+                ziyaret_kaydet(ofis_etiketi, f"Şifre ile tam erişim açtı (İl: {secili_il})")
                 st.rerun()
             else:
                 st.error("Hatalı erişim şifresi.")
@@ -815,6 +895,13 @@ with st.sidebar:
             st.success("Piyasa notu güncellendi!")
             st.rerun()
 
+        with st.expander("Son Ziyaretçiler", expanded=False):
+            kayitlar = ziyaret_kayit_deposu()
+            if kayitlar:
+                st.dataframe(pd.DataFrame(kayitlar), use_container_width=True, hide_index=True)
+            else:
+                st.caption("Henüz etkileşim kaydı yok.")
+
 # ---------------------------------------------------------
 # 5. ÖNİZLEME FİLTRELEME LİMİT KONTROLÜ
 # ---------------------------------------------------------
@@ -825,6 +912,11 @@ elif st.session_state["son_filtre_imzasi"] != filtre_imzasi:
     st.session_state["son_filtre_imzasi"] = filtre_imzasi
     if not st.session_state["abone_giris"]:
         st.session_state["filtre_sayaci"] += 1
+    if not st.session_state["admin_giris"]:
+        ziyaret_kaydet(
+            st.session_state["ofis_adi"],
+            f"Filtre değiştirdi: {secili_il} / {secili_ilce} / {secili_mahalle}",
+        )
 
 kalan_hak = max(0, 2 - st.session_state["filtre_sayaci"])
 kilitli = (not st.session_state["abone_giris"]) and (st.session_state["filtre_sayaci"] > 2)
@@ -978,6 +1070,12 @@ sekme = st.radio(
     horizontal=True,
     label_visibility="collapsed",
 )
+if st.session_state["son_sekme"] is None:
+    st.session_state["son_sekme"] = sekme
+elif st.session_state["son_sekme"] != sekme:
+    st.session_state["son_sekme"] = sekme
+    if not st.session_state["admin_giris"]:
+        ziyaret_kaydet(st.session_state["ofis_adi"], f"Sekme açtı: {sekme} ({secili_il})")
 st.markdown("---")
 
 if sekme == "Satılık Fırsatlar":
