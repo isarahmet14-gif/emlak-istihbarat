@@ -26,21 +26,31 @@ def gizli_ayar_oku(anahtar, varsayilan):
         return varsayilan
 
 
-ABONE_SIFRESI = gizli_ayar_oku("ABONE_SIFRESI", "emlak2026")
-ADMIN_SIFRESI = gizli_ayar_oku("ADMIN_SIFRESI", "admin2026")
+ABONE_SIFRESI = gizli_ayar_oku("ABONE_SIFRESI", "")
+ADMIN_SIFRESI = gizli_ayar_oku("ADMIN_SIFRESI", "")
 TELEGRAM_BOT_TOKEN = gizli_ayar_oku("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = gizli_ayar_oku("TELEGRAM_CHAT_ID", "")
 
-OFIS_SIFRELERI = {
-    ABONE_SIFRESI: "Genel Abone (emlak2026)",
-    "emin2026": "Emin Emlak",
-    "deniz2026": "Deniz Emlak",
-    "karademir2026": "Karademir Emlak",
-    "efe2026": "Efe Emlak",
-    "doruk2026": "Doruk Gayrimenkul",
-    "unal2026": "Ünal Yapı Emlak",
-    "ugur2026": "Uğur Emlak",
-}
+
+def ofis_sifrelerini_yukle():
+    """Ofis şifrelerini yalnızca güvenli Streamlit Secrets üzerinden okur."""
+    sifreler = {}
+    if ABONE_SIFRESI:
+        sifreler[ABONE_SIFRESI] = "Genel Abone"
+    ham = gizli_ayar_oku("OFIS_SIFRELERI", None)
+    if ham:
+        try:
+            if isinstance(ham, str):
+                ham = json.loads(ham)
+            for k, v in dict(ham).items():
+                if k and v:
+                    sifreler[str(k)] = str(v)
+        except Exception:
+            pass
+    return sifreler
+
+
+OFIS_SIFRELERI = ofis_sifrelerini_yukle()
 
 REF_ISIMLERI = {
     "emin": "Emin Emlak",
@@ -856,12 +866,12 @@ with st.sidebar:
     if not st.session_state["abone_giris"]:
         girilen_sifre = st.text_input("Şifre", type="password", placeholder="Erişim şifresi")
         if st.button("Oturum Aç", use_container_width=True, type="primary"):
-            if girilen_sifre == ADMIN_SIFRESI:
+            if ADMIN_SIFRESI and girilen_sifre == ADMIN_SIFRESI:
                 st.session_state["abone_giris"] = True
                 st.session_state["admin_giris"] = True
                 st.session_state["ofis_adi"] = "Yönetici"
                 st.rerun()
-            elif girilen_sifre in OFIS_SIFRELERI:
+            elif girilen_sifre and girilen_sifre in OFIS_SIFRELERI:
                 st.session_state["abone_giris"] = True
                 st.session_state["admin_giris"] = False
                 ofis_etiketi = OFIS_SIFRELERI[girilen_sifre]
